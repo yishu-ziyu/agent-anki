@@ -1,0 +1,16 @@
+node_modules/
+dist/
+target/
+.env
+.env.*
+.preview/
+data/
+decks/
+Agent Anki.app
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+.DS_Store
+
+.serena/

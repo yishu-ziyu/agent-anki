@@ -1,0 +1,30 @@
+[package]
+name = "agent-anki-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "agent_anki_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anki-core = { path = "../crates/anki-core" }
+notify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["macos-private-api"] }
+tauri-plugin-dialog = "2"
+tokio.workspace = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+axum.workspace = true
+base64.workspace = true
+regex.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tauri-plugin-global-shortcut = "2"
+window-vibrancy = "0.7"

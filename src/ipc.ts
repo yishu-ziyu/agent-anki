@@ -1,0 +1,235 @@
+import { invoke } from '@tauri-apps/api/core';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import type {
+  AnkiConnectStatus,
+  AnkiImportResult,
+  CardWithState,
+  CurateLoopResult,
+  DraftCard,
+  FsrsOptimizationReport,
+  KimiTestResult,
+  OcclusionMask,
+  PluginSummary,
+  PublicSettings,
+  RawDeckPayload,
+  ReviewRating,
+  SaveRawResult,
+  SearchHit,
+  SettingsPatch,
+  SplitCardInput,
+  SplitCardResult,
+  StoredMediaRef,
+  StudyStatsPayload,
+  SyncReport,
+  TutorMessage,
+  TutorResponse,
+  UndoResult,
+  WorkspaceOverview,
+} from './types.js';
+
+export const ipc = {
+  getOverview: () => invoke<WorkspaceOverview>('get_overview'),
+
+  getCards: (deckId?: string, mode: 'all' | 'due' | 'leeches' = 'all') =>
+    invoke<CardWithState[]>('get_cards', { deckId: deckId ?? null, mode }),
+
+  searchCards: (query: string) => invoke<SearchHit[]>('search_cards', { query }),
+
+  reviewCard: (cardId: string, rating: ReviewRating, durationMs: number) =>
+    invoke<CardWithState>('review_card', { cardId, rating, durationMs }),
+
+  undoLastReview: () => invoke<UndoResult | null>('undo_last_review'),
+
+  createDeck: (deckId: string, title: string) =>
+    invoke<{ deckId: string; filePath: string }>('create_deck', { deckId, title }),
+
+  addCard: (payload: {
+    deckId: string;
+    deckTitle?: string;
+    question: string;
+    answer: string;
+    hint?: string;
+    source?: string;
+  }) =>
+    invoke<CardWithState>('add_card', {
+      deckId: payload.deckId,
+      deckTitle: payload.deckTitle ?? null,
+      question: payload.question,
+      answer: payload.answer,
+      hint: payload.hint ?? null,
+      source: payload.source ?? null,
+    }),
+
+  updateCard: (
+    cardId: string,
+    patch: {
+      question?: string | null;
+      answer?: string | null;
+      hint?: string | null;
+      source?: string | null;
+      depends?: string[] | null;
+    }
+  ) =>
+    invoke<CardWithState>('update_card', {
+      cardId,
+      question: patch.question ?? null,
+      answer: patch.answer ?? null,
+      hint: patch.hint ?? null,
+      source: patch.source ?? null,
+      depends: patch.depends ?? null,
+    }),
+
+  deleteCard: (cardId: string) => invoke<boolean>('delete_card', { cardId }),
+
+  getDeckRaw: (deckId: string) => invoke<RawDeckPayload>('get_deck_raw', { deckId }),
+
+  saveDeckRaw: (deckId: string, content: string, expectedHash?: string) =>
+    invoke<SaveRawResult>('save_deck_raw', {
+      deckId,
+      content,
+      expectedHash: expectedHash ?? null,
+    }),
+
+  importAnki: (collectionPath?: string) =>
+    invoke<AnkiImportResult>('import_anki', { collectionPath: collectionPath ?? null }),
+
+  listDrafts: () => invoke<DraftCard[]>('list_drafts'),
+
+  ingestText: (payload: {
+    text: string;
+    source: string;
+    targetDeckId: string;
+    profile?: string;
+    maxCards?: number;
+  }) =>
+    invoke<CurateLoopResult>('ingest_text', {
+      text: payload.text,
+      source: payload.source,
+      targetDeckId: payload.targetDeckId,
+      profile: payload.profile ?? null,
+      maxCards: payload.maxCards ?? 6,
+    }),
+
+  pickAndIngestPdf: async (targetDeckId: string, maxCards = 6, profile?: string) => {
+    const selected = await openDialog({
+      multiple: false,
+      filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
+    });
+    if (!selected || typeof selected !== 'string') return null;
+    return invoke<{ extractedChars: number; result: CurateLoopResult }>('ingest_pdf_path', {
+      path: selected,
+      targetDeckId,
+      profile: profile ?? null,
+      maxCards,
+    });
+  },
+
+  storeImageBytes: async (file: Blob) => {
+    const buf = await file.arrayBuffer();
+    return invoke<StoredMediaRef>('store_image_bytes', {
+      bytes: Array.from(new Uint8Array(buf)),
+    });
+  },
+
+  pickAndStoreImage: async () => {
+    const selected = await openDialog({
+      multiple: false,
+      filters: [{ name: '图片与截图', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+    });
+    if (!selected || typeof selected !== 'string') return null;
+    return invoke<StoredMediaRef>('store_image_path', { path: selected });
+  },
+
+  addOcclusionCards: (payload: {
+    deckId: string;
+    deckTitle?: string;
+    imageFile: string;
+    imageSize: [number, number];
+    promptPrefix: string;
+    source?: string;
+    masks: OcclusionMask[];
+  }) =>
+    invoke<CardWithState[]>('add_occlusion_cards', {
+      deckId: payload.deckId,
+      deckTitle: payload.deckTitle ?? null,
+      imageFile: payload.imageFile,
+      imageSize: payload.imageSize,
+      promptPrefix: payload.promptPrefix,
+      source: payload.source ?? null,
+      masks: payload.masks,
+    }),
+
+  splitCard: (cardId: string, children: SplitCardInput[]) =>
+    invoke<SplitCardResult>('split_card', { cardId, children }),
+
+  pickAnkiCollection: async () => {
+    const selected = await openDialog({
+      multiple: false,
+      filters: [{ name: 'Anki 数据库', extensions: ['anki2'] }],
+    });
+    return typeof selected === 'string' ? selected : null;
+  },
+
+  acceptDraft: (
+    draftId: string,
+    override?: { deckId?: string; question?: string; answer?: string; hint?: string }
+  ) =>
+    invoke<CardWithState>('accept_draft', {
+      draftId,
+      deckId: override?.deckId ?? null,
+      question: override?.question ?? null,
+      answer: override?.answer ?? null,
+      hint: override?.hint ?? null,
+    }),
+
+  discardDraft: (draftId: string) => invoke<void>('discard_draft', { draftId }),
+
+  tutorCard: (
+    cardId: string,
+    messages: TutorMessage[],
+    mode: 'explain' | 'rephrase' | 'rewrite' | 'chat'
+  ) => invoke<TutorResponse>('tutor_card', { cardId, messages, mode }),
+
+  getSettings: () => invoke<PublicSettings>('get_settings'),
+
+  saveSettings: (patch: SettingsPatch) => invoke<PublicSettings>('save_settings', { patch }),
+
+  testKimi: (patch?: SettingsPatch) => invoke<KimiTestResult>('test_kimi', { patch: patch ?? null }),
+
+  optimizeFsrs: (collectionPath?: string) =>
+    invoke<FsrsOptimizationReport>('optimize_fsrs', { collectionPath: collectionPath ?? null }),
+
+  resetFsrsParameters: () => invoke<PublicSettings>('reset_fsrs_parameters'),
+
+  syncNow: () => invoke<SyncReport>('sync_now'),
+
+  openDecksFolder: () => invoke<void>('open_decks_folder'),
+
+  openPluginsFolder: () => invoke<void>('open_plugins_folder'),
+
+  getStudyStats: (refreshAnkiHistory = false) =>
+    invoke<StudyStatsPayload>('get_study_stats', { refreshAnkiHistory }),
+
+  listPlugins: () => invoke<PluginSummary[]>('list_plugins'),
+
+  setPluginEnabled: (pluginId: string, enabled: boolean) =>
+    invoke<PluginSummary[]>('set_plugin_enabled', { pluginId, enabled }),
+
+  ankiConnectStatus: () => invoke<AnkiConnectStatus>('anki_connect_status'),
+
+  storeMediaBytes: async (file: Blob) => {
+    const buf = await file.arrayBuffer();
+    return invoke<StoredMediaRef>('store_media_bytes', {
+      bytes: Array.from(new Uint8Array(buf)),
+    });
+  },
+
+  pickAndStoreAudio: async () => {
+    const selected = await openDialog({
+      multiple: false,
+      filters: [{ name: '音频文件', extensions: ['mp3', 'wav', 'ogg', 'm4a'] }],
+    });
+    if (!selected || typeof selected !== 'string') return null;
+    return invoke<StoredMediaRef>('store_media_path', { path: selected });
+  },
+};

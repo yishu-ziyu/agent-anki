@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "finance-case",
+  "name": "财经与案例拆解扩展",
+  "description": "针对财经/商业分析卡组强化「指标定义 → 极端案例 → 失灵边界」三角度制卡（默认未启用，可在设置中一键启用）。",
+  "profiles": [
+    {
+      "id": "finance-case",
+      "label": "财经案例分析",
+      "base": "concept",
+      "deckPrefixes": ["anki/财经", "财经"],
+      "systemPromptAddendum": "财经与金融概念优先围绕「核心指标含义」「极端情景推演」或「体系失效机理」设问；涉及公式时使用标准 LaTeX ($...$)，并在 hint 中给出一句直观直觉。",
+      "lint": {
+        "answerSoftChars": 135,
+        "answerHardChars": 190,
+        "allowEnumeration": false
+      }
+    }
+  ]
+}

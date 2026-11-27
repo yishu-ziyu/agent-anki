@@ -1,0 +1,41 @@
+[workspace]
+members = [
+    "crates/anki-sync-proto",
+    "crates/anki-core",
+    "crates/anki-cli",
+    "crates/anki-sync-server",
+    "src-tauri",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+authors = ["Agent Anki"]
+
+[workspace.dependencies]
+anki-sync-proto = { path = "crates/anki-sync-proto" }
+axum = { version = "0.8", features = ["json", "query"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+fsrs = "7.0.0"
+getrandom = "0.3"
+keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service"] }
+notify = "8.0"
+pdf-extract = "0.10"
+regex = "1.11"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rusqlite = { version = "0.35", features = ["bundled", "backup"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
+subtle = "2.6"
+thiserror = "2.0"
+tokio = { version = "1.45", features = ["full"] }
+tower = { version = "0.5", features = ["limit", "timeout"] }
+tower-http = { version = "0.6", features = ["limit", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.16", features = ["v4", "v7", "serde"] }

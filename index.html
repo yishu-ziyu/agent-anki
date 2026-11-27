@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Agent Anki</title>
+  <script>
+    (function () {
+      try {
+        var mode = localStorage.getItem('aa:theme') || 'system';
+        var accent = localStorage.getItem('aa:accent') || 'graphite';
+        var cjk = localStorage.getItem('aa:cjkfont') || 'songti';
+        var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var isDark = mode === 'dark' || (mode === 'system' && prefersDark);
+        if (isDark) document.documentElement.classList.add('dark');
+        if (accent && accent !== 'graphite') document.documentElement.setAttribute('data-accent', accent);
+        if (cjk === 'wenkai') document.documentElement.setAttribute('data-cjk-font', 'wenkai');
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>
