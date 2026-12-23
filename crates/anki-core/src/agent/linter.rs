@@ -4,17 +4,22 @@ use regex::Regex;
 
 use crate::agent::prompts::DeckProfile;
 use crate::db::tokenize_for_fts;
-use crate::models::{DeckCard, LintIssue, LintSeverity};
+use crate::models::{CardKind, DeckCard, LintIssue, LintSeverity};
 
-pub const CONCEPT_SOFT_CHAR_LIMIT: usize = 120;
-pub const CONCEPT_HARD_CHAR_LIMIT: usize = 170;
+pub const CONCEPT_SOFT_CHAR_LIMIT: usize = 60;
+pub const CONCEPT_HARD_CHAR_LIMIT: usize = 100;
 
 #[derive(Debug, Clone)]
 pub struct CandidateCard {
+    pub kind: CardKind,
+    pub raw_cloze: Option<String>,
     pub question: String,
     pub answer: String,
     pub hint: String,
     pub rationale: String,
+    pub depends_on_indices: Vec<usize>,
+    pub stamped_at: Option<String>,
+    pub volatile: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -96,6 +101,27 @@ fn has_dangling_reference(question: &str) -> bool {
     re.is_match(q)
 }
 
+fn has_context_prefix(question: &str) -> bool {
+    let q = question.trim();
+    let re = Regex::new(r"^[^\s：:]{1,18}[：:]").unwrap();
+    re.is_match(q)
+}
+
+fn extract_cloze_targets(raw_cloze: &str) -> Vec<String> {
+    let re = Regex::new(r"\[([^\]]+)\]").unwrap();
+    re.captures_iter(raw_cloze)
+        .filter_map(|caps| {
+            let inner = caps.get(1)?.as_str();
+            let target = inner.split('|').next().unwrap_or(inner).trim();
+            if target.is_empty() {
+                None
+            } else {
+                Some(target.to_string())
+            }
+        })
+        .collect()
+}
+
 fn token_jaccard(a: &str, b: &str) -> f64 {
     let sa: HashSet<String> = tokenize_for_fts(a).into_iter().collect();
     let sb: HashSet<String> = tokenize_for_fts(b).into_iter().collect();
@@ -149,10 +175,49 @@ pub fn lint_candidate(
 
     let a_len = visible_char_count(a);
     let enum_cnt = count_enumeration_items(a);
+    let is_cloze = cand.kind == CardKind::Cloze;
+    let cloze_targets = if is_cloze {
+        cand.raw_cloze
+            .as_deref()
+            .map(extract_cloze_targets)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    if is_cloze {
+        if cloze_targets.is_empty() {
+            issues.push(LintIssue {
+                code: "CLOZE_MISSING_BLANK".into(),
+                field: "question".into(),
+                severity: LintSeverity::Error,
+                message: "完形填空卡缺少 [目标|提示] 挖空标记".into(),
+            });
+        } else if cloze_targets.len() > 2 {
+            issues.push(LintIssue {
+                code: "CLOZE_TOO_MANY_HOLES".into(),
+                field: "question".into(),
+                severity: LintSeverity::Warning,
+                message: format!(
+                    "单张完形卡挖空 {} 处，建议每张只挖 1-2 处以保最小信息原则",
+                    cloze_targets.len()
+                ),
+            });
+        }
+    }
+
+    let effective_a_len = if is_cloze && !cloze_targets.is_empty() {
+        visible_char_count(&cloze_targets.join(" "))
+    } else {
+        a_len
+    };
 
     match profile.base {
         DeckProfile::Concept => {
-            if !profile.allow_enumeration && (enum_cnt >= 3 || (is_list_question(q) && enum_cnt >= 2)) {
+            if !is_cloze
+                && !profile.allow_enumeration
+                && (enum_cnt >= 3 || (is_list_question(q) && enum_cnt >= 2))
+            {
                 issues.push(LintIssue {
                     code: "LIST_ENUMERATION".into(),
                     field: "answer".into(),
@@ -163,28 +228,28 @@ pub fn lint_candidate(
                     ),
                 });
             }
-            if a_len > profile.answer_hard_chars {
+            if effective_a_len > profile.answer_hard_chars {
                 issues.push(LintIssue {
                     code: "ANSWER_BLOAT".into(),
                     field: "answer".into(),
                     severity: LintSeverity::Error,
                     message: format!(
                         "答案过长（约 {} 可见字，硬上限 {}），易触发模糊通过，请压缩主干或拆卡并将背景移入 hint",
-                        a_len, profile.answer_hard_chars
+                        effective_a_len, profile.answer_hard_chars
                     ),
                 });
-            } else if a_len > profile.answer_soft_chars {
+            } else if effective_a_len > profile.answer_soft_chars {
                 issues.push(LintIssue {
                     code: "ANSWER_SOFT_LONG".into(),
                     field: "answer".into(),
                     severity: LintSeverity::Warning,
                     message: format!(
                         "答案略长（约 {} 可见字，建议 <= {} 字以保 10-15 秒闭环）",
-                        a_len, profile.answer_soft_chars
+                        effective_a_len, profile.answer_soft_chars
                     ),
                 });
             }
-            if is_yes_no_trap(q, a_len) {
+            if !is_cloze && is_yes_no_trap(q, effective_a_len) {
                 issues.push(LintIssue {
                     code: "YES_NO_TRAP".into(),
                     field: "question".into(),
@@ -284,6 +349,14 @@ pub fn lint_candidate(
                 severity: LintSeverity::Warning,
                 message: msg,
             });
+            if profile.base == DeckProfile::Concept && !has_context_prefix(q) {
+                issues.push(LintIssue {
+                    code: "MISSING_CONTEXT_PREFIX".into(),
+                    field: "question".into(),
+                    severity: LintSeverity::Warning,
+                    message: "与邻卡易混淆，建议题面以短领域前缀开头（如「RAG:」「FSRS:」）".into(),
+                });
+            }
         }
     }
 
@@ -291,5 +364,93 @@ pub fn lint_candidate(
         issues,
         duplicate_of_id,
         duplicate_reason,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::ResolvedProfile;
+
+    fn make_cand(q: &str, a: &str) -> CandidateCard {
+        CandidateCard {
+            kind: CardKind::Qa,
+            raw_cloze: None,
+            question: q.into(),
+            answer: a.into(),
+            hint: String::new(),
+            rationale: String::new(),
+            depends_on_indices: Vec::new(),
+            stamped_at: None,
+            volatile: false,
+        }
+    }
+
+    #[test]
+    fn enforces_tightened_concept_limits() {
+        let profile = ResolvedProfile::from_builtin(DeckProfile::Concept);
+        let short = make_cand("RAG: 相比微调的核心优势？", "知识可实时更新且可追溯来源");
+        assert_eq!(lint_candidate(&short, &profile, &[], None, &[]).issues.len(), 0);
+
+        let long_a = "这是一个超过一百个可见字符的冗长答案示例，里面塞进了定义、优缺点、多个并列场景和一堆不必要的背景修饰，复习时很容易因为记住一半而模糊通过，违反最小信息原则，必须按因果链拆成多张单步卡片来分别记忆和排期。";
+        let bloated = make_cand("RAG: 什么是 RAG？", long_a);
+        let res = lint_candidate(&bloated, &profile, &[], None, &[]);
+        assert!(res.issues.iter().any(|i| i.code == "ANSWER_BLOAT"));
+    }
+
+    #[test]
+    fn validates_cloze_holes_and_target_length() {
+        let profile = ResolvedProfile::from_builtin(DeckProfile::Concept);
+        let good_cloze = CandidateCard {
+            kind: CardKind::Cloze,
+            raw_cloze: Some("HTTP: 幂等且用于完整替换资源的请求方法是 [PUT|方法]".into()),
+            question: "HTTP: 幂等且用于完整替换资源的请求方法是 [……(方法)]".into(),
+            answer: "HTTP: 幂等且用于完整替换资源的请求方法是 **PUT**".into(),
+            hint: String::new(),
+            rationale: String::new(),
+            depends_on_indices: Vec::new(),
+            stamped_at: None,
+            volatile: false,
+        };
+        assert_eq!(lint_candidate(&good_cloze, &profile, &[], None, &[]).issues.len(), 0);
+
+        let broken_cloze = CandidateCard {
+            kind: CardKind::Cloze,
+            raw_cloze: Some("没有挖空括号的句子".into()),
+            question: "没有挖空括号的句子".into(),
+            answer: "没有挖空括号的句子".into(),
+            hint: String::new(),
+            rationale: String::new(),
+            depends_on_indices: Vec::new(),
+            stamped_at: None,
+            volatile: false,
+        };
+        let res = lint_candidate(&broken_cloze, &profile, &[], None, &[]);
+        assert!(res.issues.iter().any(|i| i.code == "CLOZE_MISSING_BLANK"));
+    }
+
+    #[test]
+    fn warns_missing_context_prefix_on_confusable_neighbor() {
+        let profile = ResolvedProfile::from_builtin(DeckProfile::Concept);
+        let existing = vec![DeckCard {
+            id: "c_old".into(),
+            deck_id: "ai".into(),
+            deck_name: "AI基础".into(),
+            file_path: "ai.md".into(),
+            line_start: 1,
+            kind: CardKind::Qa,
+            question: "模型漂移的数据分布变化是什么原因？".into(),
+            answer: "线上输入数据分布发生变化".into(),
+            raw_cloze: None,
+            hint: None,
+            source: None,
+            depends: Vec::new(),
+            anki_cid: None,
+            meta: None,
+        }];
+        let cand = make_cand("模型漂移的数据分布变化有什么后果？", "旧模型预测准确率下降");
+        let res = lint_candidate(&cand, &profile, &existing, None, &[]);
+        assert!(res.issues.iter().any(|i| i.code == "CONFUSABLE_NEIGHBOR"));
+        assert!(res.issues.iter().any(|i| i.code == "MISSING_CONTEXT_PREFIX"));
     }
 }

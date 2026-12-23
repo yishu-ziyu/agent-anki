@@ -23,9 +23,10 @@ pub enum CoreError {
 
 pub type CoreResult<T> = Result<T, CoreError>;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum CardKind {
+    #[default]
     Qa,
     Cloze,
 }
@@ -114,6 +115,10 @@ pub struct CardMeta {
     pub derived_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub io: Option<ImageOcclusionMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamped_at: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub volatile: bool,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -124,6 +129,8 @@ impl CardMeta {
             && self.superseded_by.is_empty()
             && self.derived_from.is_none()
             && self.io.is_none()
+            && self.stamped_at.is_none()
+            && !self.volatile
             && self.extra.is_empty()
     }
 }
@@ -248,6 +255,10 @@ pub struct LintIssue {
 pub struct DraftCard {
     pub id: String,
     pub deck_id: String,
+    #[serde(default)]
+    pub kind: CardKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_cloze: Option<String>,
     pub question: String,
     pub answer: String,
     pub hint: String,
@@ -264,6 +275,38 @@ pub struct DraftCard {
     pub rationale: String,
     #[serde(default)]
     pub lint_notes: Vec<LintIssue>,
+    #[serde(default)]
+    pub depends_on_drafts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamped_at: Option<String>,
+    #[serde(default)]
+    pub volatile: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaterialNode {
+    pub id: String,
+    pub title: String,
+    /// "mechanism" | "fact" | "sequence"
+    pub kind: String,
+    pub summary: String,
+    #[serde(default = "default_true")]
+    pub recommended: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaterialMapResult {
+    pub big_picture: String,
+    #[serde(default)]
+    pub basics: Vec<String>,
+    #[serde(default)]
+    pub nodes: Vec<MaterialNode>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

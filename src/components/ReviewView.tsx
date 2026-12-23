@@ -24,6 +24,19 @@ interface ReviewViewProps {
   onToast: (msg: string, isErr?: boolean) => void;
 }
 
+function isVolatileStale(stampedAt?: string | null, volatile?: boolean): boolean {
+  if (!volatile || !stampedAt) return false;
+  const match = stampedAt.trim().match(/^(\d{4})-(\d{2})(?:-(\d{2}))?/);
+  if (!match) return false;
+  const y = Number(match[1]);
+  const m = Number(match[2]) - 1;
+  const d = match[3] ? Number(match[3]) : 1;
+  const ts = Date.UTC(y, m, d);
+  if (Number.isNaN(ts)) return false;
+  const ageDays = (Date.now() - ts) / (1000 * 60 * 60 * 24);
+  return ageDays > 180;
+}
+
 export function ReviewView({
   cards: initialCards,
   passFailMode,
@@ -48,6 +61,7 @@ export function ReviewView({
   const [tutorMsgs, setTutorMsgs] = useState<TutorMessage[]>([]);
   const [tutorLoading, setTutorLoading] = useState(false);
   const [tutorInput, setTutorInput] = useState('');
+  const [personalAnchor, setPersonalAnchor] = useState('');
   const [suggestion, setSuggestion] = useState<CardRewriteSuggestion | null>(null);
   const [applyingSuggestion, setApplyingSuggestion] = useState(false);
   const [appliedOnce, setAppliedOnce] = useState(false);
@@ -80,6 +94,7 @@ export function ReviewView({
     setTutorOpen(false);
     setTutorMsgs([]);
     setTutorInput('');
+    setPersonalAnchor('');
     setSuggestion(null);
     setAppliedOnce(false);
     shownAt.current = Date.now();
@@ -160,17 +175,26 @@ export function ReviewView({
       setTutorMsgs(nextMsgs);
       setTutorInput('');
     } else if (mode === 'explain') {
-      setTutorMsgs([...nextMsgs, { role: 'user', content: '用大白话讲透这张卡' }]);
+      setTutorMsgs([...nextMsgs, { role: 'user', content: '用直白因果讲透这张卡的核心机制' }]);
     } else if (mode === 'rephrase') {
       setTutorMsgs([...nextMsgs, { role: 'user', content: '出个场景考考我的理解' }]);
     } else if (mode === 'rewrite') {
-      setTutorMsgs([...nextMsgs, { role: 'user', content: '帮我改写这张卡或加一句口诀' }]);
+      const anchorNote = personalAnchor.trim() ? `（个人场景：${personalAnchor.trim()}）` : '';
+      setTutorMsgs([
+        ...nextMsgs,
+        { role: 'user', content: `按制卡原则诊断并重构这张卡${anchorNote}` },
+      ]);
     }
 
     const reqCardId = current.id;
     setTutorLoading(true);
     try {
-      const res = await ipc.tutorCard(reqCardId, nextMsgs, mode);
+      const res = await ipc.tutorCard(
+        reqCardId,
+        nextMsgs,
+        mode,
+        mode === 'rewrite' ? personalAnchor : undefined
+      );
       if (activeCardIdRef.current !== reqCardId) return;
       setTutorMsgs((prev) => [...prev, { role: 'assistant', content: res.reply }]);
       if (res.suggestion && (!res.suggestion.targetCardId || res.suggestion.targetCardId === reqCardId)) {
@@ -359,7 +383,21 @@ export function ReviewView({
                   </div>
                 )}
 
-                {current.source && <div className="study-source">来源：{current.source}</div>}
+                {(current.source || current.meta?.stampedAt) && (
+                  <div className="study-source">
+                    {current.source && <span>来源：{current.source}</span>}
+                    {current.source && current.meta?.stampedAt && <span> · </span>}
+                    {current.meta?.stampedAt && (
+                      <span>
+                        时间戳：{current.meta.stampedAt}
+                        {current.meta.volatile ? '（易过时）' : ''}
+                      </span>
+                    )}
+                    {isVolatileStale(current.meta?.stampedAt, current.meta?.volatile) && (
+                      <span> · 已超 6 个月，注意核对是否过时</span>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </article>
@@ -491,7 +529,7 @@ export function ReviewView({
                     disabled={tutorLoading}
                     onClick={() => openTutorAndAsk('explain')}
                   >
-                    用大白话和一个生活类比讲透这张卡
+                    用直白因果讲透这张卡的核心机制
                   </button>
                   <button
                     type="button"
@@ -501,13 +539,20 @@ export function ReviewView({
                   >
                     出个具体场景，考考我是不是真懂了
                   </button>
+                  <input
+                    className="input"
+                    style={{ fontSize: 12.5, marginTop: 4 }}
+                    placeholder="重构前可补一句你的项目/真实场景（可选，破除干扰）"
+                    value={personalAnchor}
+                    onChange={(e) => setPersonalAnchor(e.target.value)}
+                  />
                   <button
                     type="button"
                     className="quick-chip"
                     disabled={tutorLoading}
                     onClick={() => openTutorAndAsk('rewrite')}
                   >
-                    这张卡不好记，帮我重写题面或加一句口诀
+                    这张卡不好记，帮我诊断并重构（可结合上方场景）
                   </button>
                 </div>
               ) : (

@@ -21,6 +21,8 @@ export interface CardMeta {
   supersededBy?: string[];
   derivedFrom?: string | null;
   io?: ImageOcclusionMeta | null;
+  stampedAt?: string | null;
+  volatile?: boolean;
 }
 
 export interface DeckCard {
@@ -103,6 +105,8 @@ export interface LintIssue {
 export interface DraftCard {
   id: string;
   deckId: string;
+  kind: CardKind;
+  rawCloze?: string | null;
   question: string;
   answer: string;
   hint: string;
@@ -115,6 +119,23 @@ export interface DraftCard {
   profile: string;
   rationale: string;
   lintNotes: LintIssue[];
+  dependsOnDrafts: string[];
+  stampedAt?: string | null;
+  volatile?: boolean;
+}
+
+export interface MaterialNode {
+  id: string;
+  title: string;
+  kind: 'mechanism' | 'fact' | 'sequence' | string;
+  summary: string;
+  recommended: boolean;
+}
+
+export interface MaterialMapResult {
+  bigPicture: string;
+  basics: string[];
+  nodes: MaterialNode[];
 }
 
 export interface AgentStepTrace {

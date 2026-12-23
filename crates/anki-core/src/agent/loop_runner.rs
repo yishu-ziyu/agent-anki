@@ -5,13 +5,15 @@ use uuid::Uuid;
 
 use crate::agent::linter::{lint_candidate, CandidateCard, CandidateLintResult};
 use crate::agent::prompts::{
-    curate_system_prompt, format_neighbors_context, repair_system_prompt, tutor_system_prompt,
+    curate_system_prompt, format_neighbors_context, material_map_system_prompt,
+    repair_system_prompt, tutor_system_prompt,
 };
 use crate::kimi::{call_kimi_reply, extract_json_value};
+use crate::markdown::format_cloze;
 use crate::models::{
-    AgentStepTrace, AppSettingsInternal, CardRewriteSuggestion, CardWithState, CoreError,
-    CoreResult, CurateLoopResult, DeckCard, DraftCard, LintSeverity, NeighborCard, SplitCardInput,
-    TutorMessage, TutorResponse,
+    AgentStepTrace, AppSettingsInternal, CardKind, CardRewriteSuggestion, CardWithState,
+    CoreError, CoreResult, CurateLoopResult, DeckCard, DraftCard, LintSeverity, MaterialMapResult,
+    NeighborCard, SplitCardInput, TutorMessage, TutorResponse,
 };
 
 const MAX_CURATE_LLM_CALLS: u8 = 3;
@@ -22,7 +24,12 @@ struct CardEnvelope {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawCandidate {
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    raw_cloze: String,
     #[serde(default)]
     question: String,
     #[serde(default)]
@@ -31,6 +38,67 @@ struct RawCandidate {
     hint: String,
     #[serde(default)]
     rationale: String,
+    #[serde(default)]
+    depends_on_indices: Vec<usize>,
+    #[serde(default)]
+    volatile: bool,
+    #[serde(default)]
+    stamped_at: String,
+}
+
+pub async fn preview_material_map(
+    text: &str,
+    source: &str,
+    settings: &AppSettingsInternal,
+) -> CoreResult<MaterialMapResult> {
+    let clipped: String = text.trim().chars().take(12_000).collect();
+    if clipped.is_empty() {
+        return Err(CoreError::Validation(
+            "输入内容为空，请粘贴文字或选择含文字的 PDF。".into(),
+        ));
+    }
+    let user_prompt = format!(
+        "资料来源：{}\n\n请先梳理以下材料的整体图景、前置基础词与核心节点：\n{}",
+        if source.trim().is_empty() {
+            "手动粘贴"
+        } else {
+            source.trim()
+        },
+        clipped
+    );
+    let reply = call_kimi_reply(
+        settings,
+        &[
+            ("system".into(), material_map_system_prompt()),
+            ("user".into(), user_prompt),
+        ],
+        1.0,
+        2048,
+    )
+    .await?;
+    let val = extract_json_value(&reply.content).ok_or_else(|| {
+        CoreError::External("Kimi 未返回可解析的脉络 JSON，请精简段落后重试。".into())
+    })?;
+    let mut map: MaterialMapResult = serde_json::from_value(val).map_err(|e| {
+        CoreError::External(format!("脉络结构解析失败：{}，请重试。", e))
+    })?;
+    map.big_picture = map.big_picture.trim().to_string();
+    map.basics = map
+        .basics
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .take(5)
+        .collect();
+    for (idx, node) in map.nodes.iter_mut().enumerate() {
+        if node.id.trim().is_empty() {
+            node.id = format!("n{}", idx + 1);
+        }
+        node.title = node.title.trim().to_string();
+        node.summary = node.summary.trim().to_string();
+    }
+    map.nodes.retain(|n| !n.title.is_empty());
+    Ok(map)
 }
 
 fn parse_candidates_json(raw: &str) -> CoreResult<Vec<CandidateCard>> {
@@ -47,13 +115,42 @@ fn parse_candidates_json(raw: &str) -> CoreResult<Vec<CandidateCard>> {
         ));
     };
 
+    let current_ym = Utc::now().format("%Y-%m").to_string();
     Ok(list
         .into_iter()
-        .map(|c| CandidateCard {
-            question: c.question.trim().to_string(),
-            answer: c.answer.trim().to_string(),
-            hint: c.hint.trim().to_string(),
-            rationale: c.rationale.trim().to_string(),
+        .map(|c| {
+            let is_cloze = c.kind.trim().eq_ignore_ascii_case("cloze")
+                || (!c.raw_cloze.trim().is_empty() && c.raw_cloze.contains('['));
+            let raw_cloze_trimmed = c.raw_cloze.trim().to_string();
+            let (kind, raw_cloze, question, answer) = if is_cloze && !raw_cloze_trimmed.is_empty() {
+                let (q, a) = format_cloze(&raw_cloze_trimmed);
+                (CardKind::Cloze, Some(raw_cloze_trimmed), q, a)
+            } else {
+                (
+                    CardKind::Qa,
+                    None,
+                    c.question.trim().to_string(),
+                    c.answer.trim().to_string(),
+                )
+            };
+            let stamped = if !c.stamped_at.trim().is_empty() {
+                Some(c.stamped_at.trim().to_string())
+            } else if c.volatile {
+                Some(current_ym.clone())
+            } else {
+                None
+            };
+            CandidateCard {
+                kind,
+                raw_cloze,
+                question,
+                answer,
+                hint: c.hint.trim().to_string(),
+                rationale: c.rationale.trim().to_string(),
+                depends_on_indices: c.depends_on_indices,
+                stamped_at: stamped,
+                volatile: c.volatile,
+            }
         })
         .collect())
 }
@@ -91,6 +188,8 @@ pub async fn curate_with_agent_loop(
     neighbors: &[NeighborCard],
     existing_cards: &[DeckCard],
     settings: &AppSettingsInternal,
+    focus_nodes: Option<&[String]>,
+    unfamiliar_basics: Option<&[String]>,
 ) -> CoreResult<CurateLoopResult> {
     let limit = max_cards.clamp(2, 12);
     let clipped: String = text.trim().chars().take(12_000).collect();
@@ -117,14 +216,34 @@ pub async fn curate_with_agent_loop(
 
     // --- Round 1: Initial Generation ---
     let sys_prompt = curate_system_prompt(profile, limit);
+    let mut focus_section = String::new();
+    if let Some(basics) = unfamiliar_basics {
+        let clean: Vec<&str> = basics.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        if !clean.is_empty() {
+            focus_section.push_str(&format!(
+                "\n用户标记为「不熟」的前置基础词（请优先为它们各生成 1 张极简基础卡，并放在列表最前面以便后续卡片通过 dependsOnIndices 引用）：\n- {}\n",
+                clean.join("\n- ")
+            ));
+        }
+    }
+    if let Some(nodes) = focus_nodes {
+        let clean: Vec<&str> = nodes.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        if !clean.is_empty() {
+            focus_section.push_str(&format!(
+                "\n用户已确认理解并勾选的核心节点（请严格只围绕这些节点制卡，忽略未勾选部分）：\n- {}\n",
+                clean.join("\n- ")
+            ));
+        }
+    }
     let user_prompt = format!(
-        "资料来源：{}\n\n已有相关卡（避免重复，易混处可做对比卡）：\n{}\n\n待提炼正文：\n{}",
+        "资料来源：{}\n\n已有相关卡（避免重复，易混处可做对比卡）：\n{}{}\n待提炼正文：\n{}",
         if source.trim().is_empty() {
             "手动粘贴"
         } else {
             source.trim()
         },
         format_neighbors_context(neighbors),
+        focus_section,
         clipped
     );
 
@@ -280,14 +399,32 @@ pub async fn curate_with_agent_loop(
         source.trim().to_string()
     };
 
+    // Pre-assign draft IDs so same-batch `dependsOnIndices` resolve cleanly to draft IDs
+    let pre_ids: Vec<String> = (0..frozen.len())
+        .map(|_| format!("d_{}", &Uuid::new_v4().simple().to_string()[..10]))
+        .collect();
+
     let mut drafts = Vec::new();
-    for (c, lr) in frozen.into_iter().zip(final_lints.into_iter()) {
+    for (idx, (c, lr)) in frozen.into_iter().zip(final_lints.into_iter()).enumerate() {
         if c.question.is_empty() || c.answer.is_empty() {
             continue;
         }
+        let depends_on_drafts: Vec<String> = c
+            .depends_on_indices
+            .iter()
+            .filter_map(|&dep_idx| {
+                if dep_idx < pre_ids.len() && dep_idx != idx {
+                    Some(pre_ids[dep_idx].clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
         drafts.push(DraftCard {
-            id: format!("d_{}", &Uuid::new_v4().simple().to_string()[..10]),
+            id: pre_ids[idx].clone(),
             deck_id: deck.to_string(),
+            kind: c.kind,
+            raw_cloze: c.raw_cloze,
             question: c.question,
             answer: c.answer,
             hint: c.hint,
@@ -300,6 +437,9 @@ pub async fn curate_with_agent_loop(
             profile: profile.id.clone(),
             rationale: c.rationale,
             lint_notes: lr.issues,
+            depends_on_drafts,
+            stamped_at: c.stamped_at,
+            volatile: c.volatile,
         });
     }
 
@@ -349,8 +489,9 @@ pub async fn run_tutor_with_agent(
     neighbors: &[NeighborCard],
     existing_cards: &[DeckCard],
     settings: &AppSettingsInternal,
+    personal_anchor: Option<&str>,
 ) -> CoreResult<TutorResponse> {
-    let sys = tutor_system_prompt(card, neighbors, mode, profile);
+    let sys = tutor_system_prompt(card, neighbors, mode, profile, personal_anchor);
     let mut chat: Vec<(String, String)> = vec![("system".into(), sys)];
     let start = messages.len().saturating_sub(10);
     for m in &messages[start..] {
@@ -361,12 +502,22 @@ pub async fn run_tutor_with_agent(
         match mode {
             "explain" if messages.is_empty() => chat.push((
                 "user".into(),
-                "这张卡我没记住，请用大白话和一个生活类比帮我彻底讲透，并顺手给一句好记的提示口诀。".into(),
+                "这张卡我没记住，请用直白的因果链帮我讲透核心机制（不要用日常类比），并顺手给一句简短的记忆提示。".into(),
             )),
-            "rewrite" => chat.push((
-                "user".into(),
-                "请按间隔重复制卡原则诊断这张卡为什么不好记，并给出最优改写（或直接拆成 2 到 3 张原子子卡）。".into(),
-            )),
+            "rewrite" => {
+                let anchor_note = personal_anchor
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|a| format!("请把我的真实场景锚点「{}」融入题面括号或 hint 来破除干扰。", a))
+                    .unwrap_or_default();
+                chat.push((
+                    "user".into(),
+                    format!(
+                        "请按间隔重复制卡原则诊断这张卡为什么不好记，并给出最优改写（优先带短领域前缀，或直接拆成 2 到 3 张单步原子子卡）。{}",
+                        anchor_note
+                    ),
+                ));
+            }
             "rephrase" if messages.is_empty() => chat.push((
                 "user".into(),
                 "请不要直接背答案，出个具体的小场景让我用自己的话复述，检验我是不是真懂了。".into(),
@@ -446,10 +597,15 @@ pub async fn run_tutor_with_agent(
                 .split_cards
                 .iter()
                 .map(|s| CandidateCard {
+                    kind: CardKind::Qa,
+                    raw_cloze: None,
                     question: s.question.clone(),
                     answer: s.answer.clone(),
                     hint: s.hint.clone().unwrap_or_default(),
                     rationale: s.rationale.clone().unwrap_or_default(),
+                    depends_on_indices: Vec::new(),
+                    stamped_at: None,
+                    volatile: false,
                 })
                 .collect();
             for (idx, c) in cands.iter().enumerate() {
@@ -459,6 +615,8 @@ pub async fn run_tutor_with_agent(
             }
         } else if let Some(ref rw) = e.rewrite {
             let c = CandidateCard {
+                kind: CardKind::Qa,
+                raw_cloze: None,
                 question: if rw.question.trim().is_empty() {
                     card.card.question.clone()
                 } else {
@@ -471,6 +629,9 @@ pub async fn run_tutor_with_agent(
                 },
                 hint: rw.hint.clone(),
                 rationale: String::new(),
+                depends_on_indices: Vec::new(),
+                stamped_at: None,
+                volatile: false,
             };
             let lr = lint_candidate(&c, profile, existing_cards, Some(&card.card.id), &[]);
             all_issues.extend(lr.issues);
@@ -488,7 +649,7 @@ pub async fn run_tutor_with_agent(
     if !hard_errors.is_empty() {
         calls_used += 1;
         let repair_msg = format!(
-            "你刚才给出的重构方案未通过确定性制卡质检：{}\n请立刻修正（如果是多条清单或答案超长，改用 action=\"split\" 拆成 2 到 3 张精简原子子卡，每张答案 <=120 字），仍只输出同格式 JSON。",
+            "你刚才给出的重构方案未通过确定性制卡质检：{}\n请立刻修正（如果是多条清单或答案超长，改用 action=\"split\" 拆成 2 到 3 张精简单步原子子卡，每张答案 <=60 字），仍只输出同格式 JSON。",
             hard_errors.join("；")
         );
         let mut repair_chat = chat;

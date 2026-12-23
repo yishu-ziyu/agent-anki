@@ -91,8 +91,8 @@ impl ResolvedProfile {
                 label: "概念单点".into(),
                 base,
                 addendum: None,
-                answer_soft_chars: 120,
-                answer_hard_chars: 170,
+                answer_soft_chars: 60,
+                answer_hard_chars: 100,
                 allow_enumeration: false,
             },
             DeckProfile::Language => Self {

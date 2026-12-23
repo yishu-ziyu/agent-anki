@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Check, FileUp, Layers, Sparkles, Trash2 } from 'lucide-react';
-import type { CurateLoopResult, DeckSummary, DraftCard, PluginProfileSummary } from '../types.js';
+import type {
+  CurateLoopResult,
+  DeckSummary,
+  DraftCard,
+  MaterialMapResult,
+  PluginProfileSummary,
+} from '../types.js';
 import { ipc } from '../ipc.js';
 import { OcclusionModal } from './OcclusionModal.js';
 
@@ -26,13 +32,20 @@ export function IngestView({
   const [text, setText] = useState('');
   const [maxCards, setMaxCards] = useState(6);
   const [extracting, setExtracting] = useState(false);
+  const [mapping, setMapping] = useState(false);
+  const [materialMap, setMaterialMap] = useState<MaterialMapResult | null>(null);
+  const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
+  const [unfamiliarBasics, setUnfamiliarBasics] = useState<string[]>([]);
   const [lastRun, setLastRun] = useState<CurateLoopResult | null>(null);
   const [showTrace, setShowTrace] = useState(false);
   const [occlusionOpen, setOcclusionOpen] = useState(false);
   const [drafts, setDrafts] = useState<DraftCard[]>([]);
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
   const [edits, setEdits] = useState<
-    Record<string, { question: string; answer: string; hint: string; deckId: string }>
+    Record<
+      string,
+      { question: string; answer: string; hint: string; deckId: string; rawCloze: string }
+    >
   >({});
 
   const loadDrafts = async () => {
@@ -47,6 +60,7 @@ export function IngestView({
             answer: d.answer,
             hint: d.hint,
             deckId: d.deckId,
+            rawCloze: d.rawCloze ?? '',
           };
         }
       }
@@ -65,18 +79,49 @@ export function IngestView({
       .catch(() => {});
   }, []);
 
-  const handleExtractText = async () => {
-    if (!text.trim() || extracting) return;
+  const handlePreviewMap = async () => {
+    if (!text.trim() || mapping || extracting) return;
+    setMapping(true);
+    try {
+      const map = await ipc.previewMaterialMap({
+        text,
+        source: source.trim() || '粘贴笔记',
+      });
+      setMaterialMap(map);
+      setSelectedNodeIds(map.nodes.filter((n) => n.recommended).map((n) => n.id));
+      setUnfamiliarBasics([]);
+    } catch (err) {
+      onToast(String(err), true);
+    } finally {
+      setMapping(false);
+    }
+  };
+
+  const handleExtractText = async (useMaterialMap = false) => {
+    if (!text.trim() || extracting || mapping) return;
     setExtracting(true);
     try {
+      const focusNodes =
+        useMaterialMap && materialMap
+          ? materialMap.nodes
+              .filter((n) => selectedNodeIds.includes(n.id))
+              .map((n) => `[${n.kind}] ${n.title}：${n.summary}`)
+          : undefined;
+      const basics =
+        useMaterialMap && unfamiliarBasics.length > 0 ? unfamiliarBasics : undefined;
       const res = await ipc.ingestText({
         text,
         source: source.trim() || '粘贴笔记',
         targetDeckId: targetDeckId.trim() || 'inbox',
         profile: profile === 'auto' ? undefined : profile,
         maxCards,
+        focusNodes,
+        unfamiliarBasics: basics,
       });
       setText('');
+      setMaterialMap(null);
+      setSelectedNodeIds([]);
+      setUnfamiliarBasics([]);
       setLastRun(res);
       await loadDrafts();
       await onDataChanged();
@@ -256,14 +301,132 @@ export function IngestView({
           <button
             type="button"
             className="squish-btn"
-            disabled={extracting || !text.trim()}
-            onClick={handleExtractText}
+            disabled={mapping || extracting || !text.trim()}
+            onClick={handlePreviewMap}
           >
             <Sparkles size={14} />
-            {extracting ? 'Agent 质检中…' : '运行 Agent 提炼与硬检'}
+            {mapping ? '正在梳理脉络…' : '先理脉络（规则 1-3）'}
           </button>
-          {extracting && <span className="text-shimmer">查邻卡 → 生成 → 规则硬检 → 针对性自修…</span>}
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={mapping || extracting || !text.trim()}
+            onClick={() => handleExtractText(false)}
+          >
+            {extracting ? 'Agent 质检中…' : '我已读懂，直接出卡'}
+          </button>
+          {(mapping || extracting) && (
+            <span className="text-shimmer">
+              {mapping ? '提炼整体图景、前置基础词与核心节点…' : '查邻卡 → 生成 → 规则硬检 → 针对性自修…'}
+            </span>
+          )}
         </div>
+
+        {materialMap && (
+          <div className="agent-trace" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div>
+              <div className="field-help" style={{ marginBottom: 4 }}>整体图景（先确认理解再制卡）</div>
+              <div style={{ fontSize: 13.5, lineHeight: 1.6 }}>{materialMap.bigPicture}</div>
+            </div>
+
+            {materialMap.basics.length > 0 && (
+              <div>
+                <div className="field-help" style={{ marginBottom: 6 }}>
+                  前置基础词（点击标记「不熟」，将优先补极简基础卡）
+                </div>
+                <div className="btn-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                  {materialMap.basics.map((b) => {
+                    const active = unfamiliarBasics.includes(b);
+                    return (
+                      <button
+                        key={b}
+                        type="button"
+                        className={`btn btn-sm${active ? ' btn-ok' : ''}`}
+                        onClick={() =>
+                          setUnfamiliarBasics((prev) =>
+                            prev.includes(b) ? prev.filter((x) => x !== b) : [...prev, b]
+                          )
+                        }
+                      >
+                        {active ? `不熟 · ${b}` : b}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {materialMap.nodes.length > 0 && (
+              <div>
+                <div className="field-help" style={{ marginBottom: 6 }}>
+                  候选核心节点（取消勾选没懂或不值得长期记的节点）
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {materialMap.nodes.map((node) => {
+                    const checked = selectedNodeIds.includes(node.id);
+                    const kindLabel =
+                      node.kind === 'mechanism'
+                        ? '因果机制'
+                        : node.kind === 'sequence'
+                          ? '顺序流程'
+                          : '关键事实';
+                    return (
+                      <label
+                        key={node.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: 8,
+                          cursor: 'pointer',
+                          fontSize: 13,
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          style={{ marginTop: 3 }}
+                          onChange={() =>
+                            setSelectedNodeIds((prev) =>
+                              prev.includes(node.id)
+                                ? prev.filter((id) => id !== node.id)
+                                : [...prev, node.id]
+                            )
+                          }
+                        />
+                        <span>
+                          <span className="pill" style={{ marginRight: 6 }}>{kindLabel}</span>
+                          <strong>{node.title}</strong>
+                          <span className="field-help" style={{ marginLeft: 6 }}>{node.summary}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="btn-row" style={{ justifyContent: 'space-between' }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => setMaterialMap(null)}
+              >
+                收起脉络
+              </button>
+              <button
+                type="button"
+                className="squish-btn"
+                disabled={extracting || (selectedNodeIds.length === 0 && unfamiliarBasics.length === 0)}
+                onClick={() => handleExtractText(true)}
+              >
+                <Sparkles size={14} />
+                {extracting
+                  ? 'Agent 质检中…'
+                  : `仅对已选 ${selectedNodeIds.length} 个节点生成草稿`}
+              </button>
+            </div>
+          </div>
+        )}
 
         {lastRun && (
           <div className="agent-trace">
@@ -310,18 +473,24 @@ export function IngestView({
               answer: d.answer,
               hint: d.hint,
               deckId: d.deckId,
+              rawCloze: d.rawCloze ?? '',
             };
             const setField = (k: keyof typeof ed, v: string) =>
               setEdits((prev) => ({ ...prev, [d.id]: { ...ed, [k]: v } }));
 
             return (
               <div key={d.id} className="card-row">
-                {(d.rationale || d.profile) && (
-                  <div className="rationale-line">
-                    <span className="pill">{d.profile === 'language' ? '原句挖掘' : '单点概念'}</span>
-                    {d.rationale && <span>制卡意图：{d.rationale}</span>}
-                  </div>
-                )}
+                <div className="rationale-line">
+                  <span className="pill">{d.kind === 'cloze' ? '完形填空' : '单点问答'}</span>
+                  <span className="pill">{d.profile === 'language' ? '原句挖掘' : '单点概念'}</span>
+                  {d.volatile && (
+                    <span className="pill warn">易过时 · {d.stampedAt || '待标期'}</span>
+                  )}
+                  {d.dependsOnDrafts && d.dependsOnDrafts.length > 0 && (
+                    <span className="pill">依赖前置 {d.dependsOnDrafts.length} 张</span>
+                  )}
+                  {d.rationale && <span>制卡意图：{d.rationale}</span>}
+                </div>
 
                 {d.duplicateReason && (
                   <div className="notice" style={{ marginBottom: 4 }}>
@@ -343,23 +512,37 @@ export function IngestView({
                   </div>
                 )}
 
-                <div className="field" style={{ marginBottom: 6 }}>
-                  <label>问题</label>
-                  <input
-                    className="input"
-                    value={ed.question}
-                    onChange={(e) => setField('question', e.target.value)}
-                  />
-                </div>
-                <div className="field" style={{ marginBottom: 6 }}>
-                  <label>答案</label>
-                  <textarea
-                    className="textarea"
-                    style={{ minHeight: 62 }}
-                    value={ed.answer}
-                    onChange={(e) => setField('answer', e.target.value)}
-                  />
-                </div>
+                {d.kind === 'cloze' ? (
+                  <div className="field" style={{ marginBottom: 6 }}>
+                    <label>完形原句（用 [目标|提示] 标出挖空）</label>
+                    <textarea
+                      className="textarea"
+                      style={{ minHeight: 62 }}
+                      value={ed.rawCloze}
+                      onChange={(e) => setField('rawCloze', e.target.value)}
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div className="field" style={{ marginBottom: 6 }}>
+                      <label>问题</label>
+                      <input
+                        className="input"
+                        value={ed.question}
+                        onChange={(e) => setField('question', e.target.value)}
+                      />
+                    </div>
+                    <div className="field" style={{ marginBottom: 6 }}>
+                      <label>答案</label>
+                      <textarea
+                        className="textarea"
+                        style={{ minHeight: 62 }}
+                        value={ed.answer}
+                        onChange={(e) => setField('answer', e.target.value)}
+                      />
+                    </div>
+                  </>
+                )}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 180px', gap: 10 }}>
                   <input
                     className="input"

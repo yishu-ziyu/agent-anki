@@ -350,7 +350,15 @@ async fn main() {
                 },
             };
             match ws
-                .ingest_text(&text, &source, &deck, profile.as_deref(), max_cards)
+                .ingest_text(
+                    &text,
+                    &source,
+                    &deck,
+                    profile.as_deref(),
+                    max_cards,
+                    None,
+                    None,
+                )
                 .await
             {
                 Ok(res) => {
@@ -388,7 +396,7 @@ async fn main() {
                 eprintln!("用法：agent-anki tutor-rewrite --card <cardId> [--json]");
                 std::process::exit(1);
             };
-            match ws.tutor_card(&cid, &[], "rewrite").await {
+            match ws.tutor_card(&cid, &[], "rewrite", None).await {
                 Ok(res) => {
                     if as_json {
                         println!("{}", serde_json::to_string_pretty(&res).unwrap());

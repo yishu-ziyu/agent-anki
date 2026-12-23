@@ -105,7 +105,7 @@ fn to_deck_id(decks_dir: &Path, file_path: &Path) -> String {
     rel.strip_suffix(".md").unwrap_or(&rel).to_string()
 }
 
-fn format_cloze(raw: &str) -> (String, String) {
+pub fn format_cloze(raw: &str) -> (String, String) {
     let re = Regex::new(r"\[([^\]]+)\]").unwrap();
     let question = re
         .replace_all(raw, |caps: &regex::Captures| {

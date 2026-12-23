@@ -222,6 +222,19 @@ fn list_drafts(state: State<'_, AppState>) -> Result<Vec<DraftCard>, String> {
 }
 
 #[tauri::command]
+async fn preview_material_map(
+    state: State<'_, AppState>,
+    text: String,
+    source: String,
+) -> Result<anki_core::models::MaterialMapResult, String> {
+    state
+        .ws
+        .preview_material_map(&text, &source)
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
 async fn ingest_text(
     state: State<'_, AppState>,
     text: String,
@@ -229,6 +242,8 @@ async fn ingest_text(
     target_deck_id: String,
     profile: Option<String>,
     max_cards: Option<usize>,
+    focus_nodes: Option<Vec<String>>,
+    unfamiliar_basics: Option<Vec<String>>,
 ) -> Result<CurateLoopResult, String> {
     state
         .ws
@@ -238,6 +253,8 @@ async fn ingest_text(
             &target_deck_id,
             profile.as_deref(),
             max_cards.unwrap_or(6),
+            focus_nodes.as_deref(),
+            unfamiliar_basics.as_deref(),
         )
         .await
         .map_err(err_str)
@@ -351,6 +368,7 @@ fn accept_draft(
     question: Option<String>,
     answer: Option<String>,
     hint: Option<String>,
+    raw_cloze: Option<String>,
 ) -> Result<CardWithState, String> {
     state
         .ws
@@ -360,6 +378,7 @@ fn accept_draft(
             question.as_deref(),
             answer.as_deref(),
             hint.as_deref(),
+            raw_cloze.as_deref(),
         )
         .map_err(err_str)
 }
@@ -375,10 +394,11 @@ async fn tutor_card(
     card_id: String,
     messages: Vec<TutorMessage>,
     mode: String,
+    personal_anchor: Option<String>,
 ) -> Result<TutorResponse, String> {
     state
         .ws
-        .tutor_card(&card_id, &messages, &mode)
+        .tutor_card(&card_id, &messages, &mode, personal_anchor.as_deref())
         .await
         .map_err(err_str)
 }
@@ -808,6 +828,7 @@ pub fn run() {
             save_deck_raw,
             import_anki,
             list_drafts,
+            preview_material_map,
             ingest_text,
             ingest_pdf_path,
             accept_draft,

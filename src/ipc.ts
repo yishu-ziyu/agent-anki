@@ -8,6 +8,7 @@ import type {
   DraftCard,
   FsrsOptimizationReport,
   KimiTestResult,
+  MaterialMapResult,
   OcclusionMask,
   PluginSummary,
   PublicSettings,
@@ -95,12 +96,20 @@ export const ipc = {
 
   listDrafts: () => invoke<DraftCard[]>('list_drafts'),
 
+  previewMaterialMap: (payload: { text: string; source: string }) =>
+    invoke<MaterialMapResult>('preview_material_map', {
+      text: payload.text,
+      source: payload.source,
+    }),
+
   ingestText: (payload: {
     text: string;
     source: string;
     targetDeckId: string;
     profile?: string;
     maxCards?: number;
+    focusNodes?: string[];
+    unfamiliarBasics?: string[];
   }) =>
     invoke<CurateLoopResult>('ingest_text', {
       text: payload.text,
@@ -108,6 +117,8 @@ export const ipc = {
       targetDeckId: payload.targetDeckId,
       profile: payload.profile ?? null,
       maxCards: payload.maxCards ?? 6,
+      focusNodes: payload.focusNodes ?? null,
+      unfamiliarBasics: payload.unfamiliarBasics ?? null,
     }),
 
   pickAndIngestPdf: async (targetDeckId: string, maxCards = 6, profile?: string) => {
@@ -172,7 +183,13 @@ export const ipc = {
 
   acceptDraft: (
     draftId: string,
-    override?: { deckId?: string; question?: string; answer?: string; hint?: string }
+    override?: {
+      deckId?: string;
+      question?: string;
+      answer?: string;
+      hint?: string;
+      rawCloze?: string;
+    }
   ) =>
     invoke<CardWithState>('accept_draft', {
       draftId,
@@ -180,6 +197,7 @@ export const ipc = {
       question: override?.question ?? null,
       answer: override?.answer ?? null,
       hint: override?.hint ?? null,
+      rawCloze: override?.rawCloze ?? null,
     }),
 
   discardDraft: (draftId: string) => invoke<void>('discard_draft', { draftId }),
@@ -187,8 +205,15 @@ export const ipc = {
   tutorCard: (
     cardId: string,
     messages: TutorMessage[],
-    mode: 'explain' | 'rephrase' | 'rewrite' | 'chat'
-  ) => invoke<TutorResponse>('tutor_card', { cardId, messages, mode }),
+    mode: 'explain' | 'rephrase' | 'rewrite' | 'chat',
+    personalAnchor?: string
+  ) =>
+    invoke<TutorResponse>('tutor_card', {
+      cardId,
+      messages,
+      mode,
+      personalAnchor: personalAnchor?.trim() ? personalAnchor.trim() : null,
+    }),
 
   getSettings: () => invoke<PublicSettings>('get_settings'),
 

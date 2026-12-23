@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use chrono::Utc;
 
-use crate::agent::{curate_with_agent_loop, run_tutor_with_agent};
+use crate::agent::{curate_with_agent_loop, preview_material_map, run_tutor_with_agent};
 use crate::anki_import::import_from_anki_collection;
 use crate::db::{default_anki_path, StateDb};
 use crate::kimi::{extract_text_from_pdf_bytes, test_kimi_connection};
@@ -18,7 +18,8 @@ use crate::media::{store_image_bytes, store_media_bytes, MediaKind};
 use crate::models::{
     AnkiImportResult, AppSettingsInternal, CardKind, CardMeta, CardWithState, CoreError,
     CoreResult, CurateLoopResult, DeckCard, DeckSummary, DraftCard, FsrsOptimizationReport,
-    ImageOcclusionMeta, KimiTestResult, OcclusionMask, ParseWarning, PluginSummary, PublicSettings,
+    ImageOcclusionMeta, KimiTestResult, MaterialMapResult, OcclusionMask, ParseWarning,
+    PluginSummary, PublicSettings,
     RawDeckPayload, ReviewRating, SaveRawResult, SearchHit, SettingsPatch, SplitCardInput,
     SplitCardResult, StoredMediaRef, StudyStatsPayload, SyncReport, TutorMessage, TutorResponse,
     UndoResult, WorkspaceOverview,
@@ -753,6 +754,18 @@ Source: Agent Anki 使用节奏\n";
         db.list_pending_drafts()
     }
 
+    pub async fn preview_material_map(
+        &self,
+        text: &str,
+        source: &str,
+    ) -> CoreResult<MaterialMapResult> {
+        let settings = {
+            let db = self.db.lock().unwrap();
+            db.get_settings()?
+        };
+        preview_material_map(text, source, &settings).await
+    }
+
     pub async fn ingest_text(
         &self,
         text: &str,
@@ -760,6 +773,8 @@ Source: Agent Anki 使用节奏\n";
         target_deck_id: &str,
         explicit_profile: Option<&str>,
         max_cards: usize,
+        focus_nodes: Option<&[String]>,
+        unfamiliar_basics: Option<&[String]>,
     ) -> CoreResult<CurateLoopResult> {
         let (_, existing_with_state, _) = self.load_synced(false)?;
         let existing: Vec<DeckCard> = existing_with_state.into_iter().map(|c| c.card).collect();
@@ -779,6 +794,8 @@ Source: Agent Anki 使用节奏\n";
             &neighbors,
             &existing,
             &settings,
+            focus_nodes,
+            unfamiliar_basics,
         )
         .await?;
         {
@@ -804,7 +821,15 @@ Source: Agent Anki 使用节奏\n";
         let text = extract_text_from_pdf_bytes(&bytes)?;
         let chars = text.chars().count();
         let result = self
-            .ingest_text(&text, &filename, target_deck_id, explicit_profile, max_cards)
+            .ingest_text(
+                &text,
+                &filename,
+                target_deck_id,
+                explicit_profile,
+                max_cards,
+                None,
+                None,
+            )
             .await?;
         Ok((chars, result))
     }
@@ -816,6 +841,7 @@ Source: Agent Anki 使用节奏\n";
         question: Option<&str>,
         answer: Option<&str>,
         hint: Option<&str>,
+        raw_cloze: Option<&str>,
     ) -> CoreResult<CardWithState> {
         // Atomic idempotency guard: claim `pending -> accepting` before touching .md
         let draft = {
@@ -837,11 +863,75 @@ Source: Agent Anki 使用节奏\n";
             .filter(|s| !s.is_empty())
             .unwrap_or(&draft.answer);
         let h = hint.unwrap_or(&draft.hint);
+        let resolved_cloze = raw_cloze
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .or_else(|| draft.raw_cloze.clone());
+        let kind = if draft.kind == CardKind::Cloze && resolved_cloze.is_some() {
+            CardKind::Cloze
+        } else {
+            CardKind::Qa
+        };
+        let depends = {
+            let db = self.db.lock().unwrap();
+            db.resolve_draft_depends(&draft.depends_on_drafts)
+                .unwrap_or_default()
+        };
+        let meta = {
+            let m = CardMeta {
+                v: 1,
+                profile: if draft.profile.trim().is_empty() || draft.profile == "concept" {
+                    None
+                } else {
+                    Some(draft.profile.clone())
+                },
+                superseded_by: Vec::new(),
+                derived_from: None,
+                io: None,
+                stamped_at: draft.stamped_at.clone(),
+                volatile: draft.volatile,
+                extra: serde_json::Map::new(),
+            };
+            if m.is_empty_meta() { None } else { Some(m) }
+        };
 
-        match self.add_card(target_deck, None, q, a, Some(h), Some(&draft.source), Vec::new()) {
+        let write_res = (|| -> CoreResult<CardWithState> {
+            let _write_guard = self.write_lock.lock().unwrap();
+            if kind == CardKind::Qa && (q.trim().is_empty() || a.trim().is_empty()) {
+                return Err(CoreError::Validation("问题和答案都不能为空。".into()));
+            }
+            let clean_deck = if target_deck.trim().is_empty() {
+                "inbox"
+            } else {
+                target_deck.trim()
+            };
+            let ids = append_cards_to_deck(
+                &self.decks_dir,
+                clean_deck,
+                clean_deck,
+                &[NewCardInput {
+                    id: None,
+                    kind,
+                    question: q.trim().to_string(),
+                    answer: a.trim().to_string(),
+                    raw_cloze: resolved_cloze,
+                    hint: Some(h.trim().to_string()).filter(|s| !s.is_empty()),
+                    source: Some(draft.source.trim().to_string()).filter(|s| !s.is_empty()),
+                    depends,
+                    anki_cid: None,
+                    meta,
+                }],
+            )?;
+            self.sync_and_index(false)?;
+            self.get_card_by_id(&ids[0])?
+                .ok_or_else(|| CoreError::NotFound("写入卡片后未能读取".into()))
+        })();
+
+        match write_res {
             Ok(card) => {
                 let db = self.db.lock().unwrap();
-                db.update_draft_status(draft_id, "accepted")?;
+                db.mark_draft_accepted(draft_id, &card.card.id)?;
                 Ok(card)
             }
             Err(e) => {
@@ -863,6 +953,7 @@ Source: Agent Anki 使用节奏\n";
         card_id: &str,
         messages: &[TutorMessage],
         mode: &str,
+        personal_anchor: Option<&str>,
     ) -> CoreResult<TutorResponse> {
         let (_, all_cards, _) = self.load_synced(false)?;
         let card = all_cards
@@ -892,6 +983,7 @@ Source: Agent Anki 使用节奏\n";
             &neighbors,
             &existing,
             &settings,
+            personal_anchor,
         )
         .await?;
         if let Some(ref note) = res.mistake_logged {

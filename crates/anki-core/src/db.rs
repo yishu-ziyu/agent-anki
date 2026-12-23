@@ -401,6 +401,42 @@ impl StateDb {
                 [],
             )?;
         }
+        if !has_col("draft_cards", "kind")? {
+            self.conn.execute(
+                "ALTER TABLE draft_cards ADD COLUMN kind TEXT NOT NULL DEFAULT 'qa'",
+                [],
+            )?;
+        }
+        if !has_col("draft_cards", "raw_cloze")? {
+            self.conn.execute(
+                "ALTER TABLE draft_cards ADD COLUMN raw_cloze TEXT",
+                [],
+            )?;
+        }
+        if !has_col("draft_cards", "depends_json")? {
+            self.conn.execute(
+                "ALTER TABLE draft_cards ADD COLUMN depends_json TEXT NOT NULL DEFAULT '[]'",
+                [],
+            )?;
+        }
+        if !has_col("draft_cards", "stamped_at")? {
+            self.conn.execute(
+                "ALTER TABLE draft_cards ADD COLUMN stamped_at TEXT",
+                [],
+            )?;
+        }
+        if !has_col("draft_cards", "volatile")? {
+            self.conn.execute(
+                "ALTER TABLE draft_cards ADD COLUMN volatile INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        if !has_col("draft_cards", "accepted_card_id")? {
+            self.conn.execute(
+                "ALTER TABLE draft_cards ADD COLUMN accepted_card_id TEXT",
+                [],
+            )?;
+        }
         if !has_col("cards_fts", "tokens")? {
             self.conn.execute_batch(
                 "DROP TABLE IF EXISTS cards_fts;
@@ -1006,11 +1042,16 @@ impl StateDb {
         let res = (|| -> CoreResult<()> {
             let mut stmt = self.conn.prepare(
                 "INSERT OR REPLACE INTO draft_cards
-                 (id, deck_id, question, answer, hint, source, duplicate_of_id, duplicate_reason, status, created_at, run_id, profile, rationale, lint_notes_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                 (id, deck_id, question, answer, hint, source, duplicate_of_id, duplicate_reason, status, created_at, run_id, profile, rationale, lint_notes_json, kind, raw_cloze, depends_json, stamped_at, volatile)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
             )?;
             for d in drafts {
                 let notes_json = serde_json::to_string(&d.lint_notes)?;
+                let deps_json = serde_json::to_string(&d.depends_on_drafts)?;
+                let kind_str = match d.kind {
+                    crate::models::CardKind::Cloze => "cloze",
+                    crate::models::CardKind::Qa => "qa",
+                };
                 stmt.execute(params![
                     d.id,
                     d.deck_id,
@@ -1026,6 +1067,11 @@ impl StateDb {
                     d.profile,
                     d.rationale,
                     notes_json,
+                    kind_str,
+                    d.raw_cloze,
+                    deps_json,
+                    d.stamped_at,
+                    if d.volatile { 1i64 } else { 0i64 },
                 ])?;
             }
             Ok(())
@@ -1044,15 +1090,26 @@ impl StateDb {
 
     pub fn list_pending_drafts(&self) -> CoreResult<Vec<DraftCard>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, deck_id, question, answer, hint, source, duplicate_of_id, duplicate_reason, status, created_at, run_id, profile, rationale, lint_notes_json
+            "SELECT id, deck_id, question, answer, hint, source, duplicate_of_id, duplicate_reason, status, created_at, run_id, profile, rationale, lint_notes_json, kind, raw_cloze, depends_json, stamped_at, volatile
              FROM draft_cards WHERE status = 'pending' ORDER BY created_at DESC",
         )?;
         let rows = stmt.query_map([], |r| {
             let notes_raw: String = r.get(13)?;
             let lint_notes: Vec<LintIssue> = serde_json::from_str(&notes_raw).unwrap_or_default();
+            let kind_str: String = r.get(14)?;
+            let kind = if kind_str == "cloze" {
+                crate::models::CardKind::Cloze
+            } else {
+                crate::models::CardKind::Qa
+            };
+            let deps_raw: String = r.get(16)?;
+            let depends_on_drafts: Vec<String> = serde_json::from_str(&deps_raw).unwrap_or_default();
+            let volatile_int: i64 = r.get(18)?;
             Ok(DraftCard {
                 id: r.get(0)?,
                 deck_id: r.get(1)?,
+                kind,
+                raw_cloze: r.get(15)?,
                 question: r.get(2)?,
                 answer: r.get(3)?,
                 hint: r.get(4)?,
@@ -1065,6 +1122,9 @@ impl StateDb {
                 profile: r.get(11)?,
                 rationale: r.get(12)?,
                 lint_notes,
+                depends_on_drafts,
+                stamped_at: r.get(17)?,
+                volatile: volatile_int != 0,
             })
         })?;
         let mut out = Vec::new();
@@ -1077,16 +1137,28 @@ impl StateDb {
     pub fn get_draft(&self, id: &str) -> CoreResult<Option<DraftCard>> {
         self.conn
             .query_row(
-                "SELECT id, deck_id, question, answer, hint, source, duplicate_of_id, duplicate_reason, status, created_at, run_id, profile, rationale, lint_notes_json
+                "SELECT id, deck_id, question, answer, hint, source, duplicate_of_id, duplicate_reason, status, created_at, run_id, profile, rationale, lint_notes_json, kind, raw_cloze, depends_json, stamped_at, volatile
                  FROM draft_cards WHERE id = ?1",
                 params![id],
                 |r| {
                     let notes_raw: String = r.get(13)?;
                     let lint_notes: Vec<LintIssue> =
                         serde_json::from_str(&notes_raw).unwrap_or_default();
+                    let kind_str: String = r.get(14)?;
+                    let kind = if kind_str == "cloze" {
+                        crate::models::CardKind::Cloze
+                    } else {
+                        crate::models::CardKind::Qa
+                    };
+                    let deps_raw: String = r.get(16)?;
+                    let depends_on_drafts: Vec<String> =
+                        serde_json::from_str(&deps_raw).unwrap_or_default();
+                    let volatile_int: i64 = r.get(18)?;
                     Ok(DraftCard {
                         id: r.get(0)?,
                         deck_id: r.get(1)?,
+                        kind,
+                        raw_cloze: r.get(15)?,
                         question: r.get(2)?,
                         answer: r.get(3)?,
                         hint: r.get(4)?,
@@ -1099,6 +1171,9 @@ impl StateDb {
                         profile: r.get(11)?,
                         rationale: r.get(12)?,
                         lint_notes,
+                        depends_on_drafts,
+                        stamped_at: r.get(17)?,
+                        volatile: volatile_int != 0,
                     })
                 },
             )
@@ -1137,6 +1212,43 @@ impl StateDb {
             params![status, id],
         )?;
         Ok(())
+    }
+
+    pub fn mark_draft_accepted(&self, id: &str, card_id: &str) -> CoreResult<()> {
+        self.conn.execute(
+            "UPDATE draft_cards SET status = 'accepted', accepted_card_id = ?1 WHERE id = ?2",
+            params![card_id, id],
+        )?;
+        Ok(())
+    }
+
+    /// Resolves draft IDs (e.g. `d_xxx`) into real accepted card IDs (`c_xxx`), keeping direct `c_xxx` IDs intact.
+    pub fn resolve_draft_depends(&self, dep_ids: &[String]) -> CoreResult<Vec<String>> {
+        let mut resolved = Vec::new();
+        for dep in dep_ids {
+            let trimmed = dep.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.starts_with("c_") {
+                resolved.push(trimmed.to_string());
+                continue;
+            }
+            let mapped: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT accepted_card_id FROM draft_cards WHERE id = ?1 AND accepted_card_id IS NOT NULL",
+                    params![trimmed],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(cid) = mapped {
+                if !resolved.contains(&cid) {
+                    resolved.push(cid);
+                }
+            }
+        }
+        Ok(resolved)
     }
 
     fn get_kv(&self) -> CoreResult<HashMap<String, String>> {
