@@ -13,4 +13,4 @@ pub mod sync;
 pub mod workspace;
 
 pub use models::*;
-pub use workspace::Workspace;
+pub use workspace::{find_desktop_root, Workspace};

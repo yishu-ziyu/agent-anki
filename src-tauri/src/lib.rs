@@ -9,6 +9,7 @@ use std::time::Duration;
 mod ankiconnect;
 
 use anki_core::{
+    find_desktop_root,
     media::{mime_from_ext, resolve_safe_media_path},
     AnkiImportResult, CardWithState, CurateLoopResult, DraftCard, FsrsOptimizationReport,
     KimiTestResult, OcclusionMask, PluginSummary, PublicSettings, RawDeckPayload, ReviewRating,
@@ -77,11 +78,10 @@ fn resolve_workspace_root(app: &tauri::AppHandle) -> PathBuf {
             return PathBuf::from(env_root);
         }
     }
-    // On desktop macOS/Windows, use ~/Desktop/agent-anki if present so user's local .md folder is shared seamlessly with CLI & external Agents
+    // Use the project folder on the Desktop when it holds decks, so the app shares cards with the CLI & external Agents
     if let Ok(home) = std::env::var("HOME") {
-        let desktop_proj = PathBuf::from(home).join("Desktop").join("agent-anki");
-        if desktop_proj.join("decks").exists() || desktop_proj.exists() {
-            return desktop_proj;
+        if let Some(root) = find_desktop_root(Path::new(&home)) {
+            return root;
         }
     }
     app.path()

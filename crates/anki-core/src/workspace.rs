@@ -44,6 +44,20 @@ pub struct BatchCardInput {
     pub source: Option<String>,
 }
 
+/// Folders under the user's home that may hold the project, newest location first.
+const DESKTOP_ROOT_CANDIDATES: [&[&str]; 2] = [
+    &["Desktop", "AI-products", "agent-anki"],
+    &["Desktop", "agent-anki"],
+];
+
+/// Finds the workspace that actually holds decks, so the app and the CLI open the same cards.
+pub fn find_desktop_root(home: &Path) -> Option<PathBuf> {
+    DESKTOP_ROOT_CANDIDATES
+        .iter()
+        .map(|parts| parts.iter().fold(home.to_path_buf(), |acc, p| acc.join(p)))
+        .find(|root| root.join("decks").is_dir())
+}
+
 pub struct Workspace {
     pub root_dir: PathBuf,
     pub decks_dir: PathBuf,
@@ -1181,5 +1195,31 @@ Source: Agent Anki 使用节奏\n";
                 .await?;
         self.sync_and_index(false)?;
         Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod root_tests {
+    use super::find_desktop_root;
+    use std::fs;
+
+    #[test]
+    fn finds_decks_after_project_moved_into_ai_products() {
+        let home = std::env::temp_dir().join(format!("agent-anki-root-{}", uuid::Uuid::new_v4()));
+        let old = home.join("Desktop/agent-anki");
+        let new = home.join("Desktop/AI-products/agent-anki");
+        fs::create_dir_all(&home).unwrap();
+        assert_eq!(find_desktop_root(&home), None);
+
+        fs::create_dir_all(old.join("decks")).unwrap();
+        assert_eq!(find_desktop_root(&home), Some(old.clone()));
+
+        // An empty folder at the new location must not hide the real decks.
+        fs::create_dir_all(&new).unwrap();
+        assert_eq!(find_desktop_root(&home), Some(old));
+
+        fs::create_dir_all(new.join("decks")).unwrap();
+        assert_eq!(find_desktop_root(&home), Some(new));
+        fs::remove_dir_all(&home).unwrap();
     }
 }

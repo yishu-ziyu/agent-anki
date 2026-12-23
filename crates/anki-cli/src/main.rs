@@ -1,7 +1,7 @@
 use std::env;
 use std::path::PathBuf;
 
-use anki_core::{ReviewRating, SettingsPatch, Workspace};
+use anki_core::{find_desktop_root, ReviewRating, SettingsPatch, Workspace};
 
 fn default_root() -> PathBuf {
     if let Ok(p) = env::var("AGENT_ANKI_ROOT") {
@@ -9,8 +9,8 @@ fn default_root() -> PathBuf {
             return PathBuf::from(p);
         }
     }
-    let home = env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join("Desktop").join("agent-anki")
+    let home = PathBuf::from(env::var("HOME").unwrap_or_else(|_| ".".into()));
+    find_desktop_root(&home).unwrap_or_else(|| home.join("Desktop").join("agent-anki"))
 }
 
 fn get_flag(args: &[String], name: &str) -> Option<String> {
