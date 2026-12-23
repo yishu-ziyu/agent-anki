@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, FileUp, Layers, Sparkles, Trash2 } from 'lucide-react';
+import { Check, FileUp, Layers, Outline, Trash2 } from '../icons.js';
 import type {
   CurateLoopResult,
   DeckSummary,
@@ -304,7 +304,7 @@ export function IngestView({
             disabled={mapping || extracting || !text.trim()}
             onClick={handlePreviewMap}
           >
-            <Sparkles size={14} />
+            <Outline size={14} />
             {mapping ? '正在梳理脉络…' : '先理脉络（规则 1-3）'}
           </button>
           <button
@@ -419,7 +419,7 @@ export function IngestView({
                 disabled={extracting || (selectedNodeIds.length === 0 && unfamiliarBasics.length === 0)}
                 onClick={() => handleExtractText(true)}
               >
-                <Sparkles size={14} />
+                <Outline size={14} />
                 {extracting
                   ? 'Agent 质检中…'
                   : `仅对已选 ${selectedNodeIds.length} 个节点生成草稿`}

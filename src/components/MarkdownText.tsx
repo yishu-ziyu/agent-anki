@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import katex from 'katex';
-import { Volume2, X, ZoomIn } from 'lucide-react';
+import { Volume2, X, ZoomIn } from '../icons.js';
 import type { ImageOcclusionMeta } from '../types.js';
 
 export function normalizeMediaUrl(raw: string): string {

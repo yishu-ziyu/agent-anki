@@ -1,170 +1,208 @@
-import { Download, FileUp, FolderOpen, Play, Plus } from 'lucide-react';
-import type { DeckSummary, WorkspaceOverview } from '../types.js';
+import { useState } from 'react';
+import { Download, Edit, FolderOpen, Plus } from '../icons.js';
+import { groupDecks } from '../deckLabel.js';
+import { estimateMinutes, SESSION_SIZES, sessionCount, type SessionSize } from '../session.js';
+import type { WorkspaceOverview } from '../types.js';
 
 interface HomeViewProps {
   overview: WorkspaceOverview;
   importingAnki: boolean;
+  sessionSize: SessionSize;
+  onChangeSessionSize: (size: SessionSize) => void;
   onStartReview: (deckId?: string, mode?: 'due' | 'leeches') => void;
   onOpenDeck: (deckId: string) => void;
-  onGoIngest: () => void;
   onImportAnki: () => void;
   onOpenQuickCapture: () => void;
+  onCreateDeck: (name: string) => Promise<void>;
   onOpenDecksFolder: () => void;
 }
 
 export function HomeView({
   overview,
   importingAnki,
+  sessionSize,
+  onChangeSessionSize,
   onStartReview,
   onOpenDeck,
-  onGoIngest,
   onImportAnki,
   onOpenQuickCapture,
+  onCreateDeck,
   onOpenDecksFolder,
 }: HomeViewProps) {
-  const estMinutes = Math.max(1, Math.round(overview.totalDue * 0.4));
+  const [newDeck, setNewDeck] = useState<string | null>(null);
+  const { totalDue, reviewedToday, totalLeeches } = overview;
+  const count = sessionCount(sessionSize, totalDue);
+  const sizes = SESSION_SIZES.filter((n) => n < totalDue);
+  const isEmpty = overview.decks.length === 0;
 
   return (
-    <div className="page-wrap">
-      <header className="page-head">
-        <div>
-          <h1 className="page-title">今日复习</h1>
-          <p className="page-sub">
-            纯文本卡库与 FSRS-7 排期均在本地离线运行，外部 Agent 可直接编辑桌面 <code>decks/</code>。
-          </p>
-        </div>
-        <div className="btn-row">
-          <button type="button" className="btn" onClick={onOpenQuickCapture}>
-            <Plus size={14} />
-            快记一张 <span className="kbd">⌘N</span>
-          </button>
-          <button type="button" className="btn" onClick={onGoIngest}>
-            <FileUp size={14} />
-            导入 PDF / 笔记
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={importingAnki}
-            onClick={onImportAnki}
-          >
-            <Download size={14} />
-            {importingAnki ? '正在导入…' : '导入本机 Anki'}
-          </button>
-        </div>
-      </header>
-
+    <div className="page-wrap home">
       {overview.warnings.length > 0 && (
-        <div className="notice" role="alert">
-          <strong>发现 {overview.warnings.length} 处 Markdown 格式提醒（已跳过问题块）：</strong>
-          <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+        <details className="notice">
+          <summary>有 {overview.warnings.length} 处卡片格式需要检查，已先跳过</summary>
+          <ul>
             {overview.warnings.slice(0, 5).map((w, i) => (
               <li key={i}>
-                <code>
-                  {w.filePath.split('/').slice(-1)[0]}:{w.line}
-                </code>{' '}
-                {w.message}
+                {w.filePath.split('/').slice(-1)[0]} 第 {w.line} 行：{w.message}
               </li>
             ))}
           </ul>
-        </div>
+        </details>
       )}
 
-      <section className="today-hero">
-        <div>
-          <div className="today-big">
-            {overview.totalDue > 0 ? `${overview.totalDue} 张待复习` : '今日任务已清空'}
-          </div>
-          <div className="today-meta">
-            共 {overview.totalCards} 张卡片 · 今日已刷 {overview.reviewedToday} 张
-            {overview.totalDue > 0 ? ` · 预计约 ${estMinutes} 分钟` : ''}
-            {overview.retentionRate !== null ? ` · 近期留存 ${overview.retentionRate}%` : ''}
-          </div>
-        </div>
-        <div className="btn-row">
-          {overview.totalLeeches > 0 && (
-            <button
-              type="button"
-              className="btn btn-danger"
-              onClick={() => onStartReview(undefined, 'leeches')}
-            >
-              专攻顽固卡 ({overview.totalLeeches})
+      {isEmpty ? (
+        <section className="today">
+          <h1 className="today-title">先放进第一批卡片</h1>
+          <p className="today-sub">可以把电脑里现有的 Anki 卡组搬过来，也可以随手记一张。</p>
+          <div className="btn-row today-actions">
+            <button type="button" className="squish-btn" disabled={importingAnki} onClick={onImportAnki}>
+              <Download size={15} />
+              {importingAnki ? '正在导入…' : '导入本机 Anki'}
             </button>
-          )}
-          <button
-            type="button"
-            className="squish-btn"
-            disabled={overview.totalDue === 0}
-            onClick={() => onStartReview(undefined, 'due')}
-          >
-            <Play size={14} />
-            开始复习
-          </button>
-        </div>
-      </section>
-
-      <div className="section-bar">
-        <span>本地 .md 卡组（{overview.decks.length}）</span>
-        <button type="button" className="btn btn-sm" onClick={onOpenDecksFolder}>
-          <FolderOpen size={13} />
-          在访达中打开目录
-        </button>
-      </div>
-
-      {overview.decks.length === 0 ? (
-        <div className="panel empty-box">
-          <FolderOpen size={24} />
-          <h3>还没有卡组</h3>
-          <p>点击上方导入你本机现有的 Anki 牌组，或按 ⌘N 随手记下第一张概念卡片。</p>
-        </div>
+            <button type="button" className="btn" onClick={onOpenQuickCapture}>
+              快记一张
+            </button>
+          </div>
+        </section>
+      ) : totalDue === 0 ? (
+        <section className="today">
+          <h1 className="today-title">今天刷完了</h1>
+          <p className="today-sub">
+            {reviewedToday > 0 ? `一共刷了 ${reviewedToday} 张，明天见。` : '今天没有到期的卡片。'}
+          </p>
+          <div className="btn-row today-actions">
+            <button type="button" className="btn" onClick={onOpenQuickCapture}>
+              快记一张
+            </button>
+          </div>
+        </section>
       ) : (
-        <div className="deck-list">
-          {overview.decks.map((d: DeckSummary) => (
-            <div key={d.deckId} className="deck-row">
-              <div
-                className="deck-main"
-                role="button"
-                tabIndex={0}
-                onClick={() => onOpenDeck(d.deckId)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onOpenDeck(d.deckId);
-                  }
-                }}
-              >
-                <div className="deck-name">{d.deckName}</div>
-                <div className="deck-path">{d.deckId}.md</div>
-              </div>
+        <section className="today">
+          <h1 className="today-title">
+            {reviewedToday > 0 ? '再刷' : '今天先刷'} <span className="today-num">{count}</span> 张
+          </h1>
+          <p className="today-sub">
+            {reviewedToday > 0 && `今天已经刷了 ${reviewedToday} 张，`}
+            {reviewedToday > 0 ? '这组' : ''}大约 {estimateMinutes(count)} 分钟，刷完就能停。
+          </p>
 
-              <span className="deck-total">{d.total} 张</span>
-
-              <div className="btn-row">
-                {d.leechCount > 0 && <span className="pill leech">顽固 {d.leechCount}</span>}
-                {d.lockedCount > 0 && <span className="pill neutral">待解锁 {d.lockedCount}</span>}
-                {d.due > 0 ? (
-                  <span className="pill due">{d.due} 待复习</span>
-                ) : (
-                  <span className="pill neutral">已完成</span>
-                )}
-              </div>
-
-              <div className="btn-row">
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onOpenDeck(d.deckId)}>
-                  查看
-                </button>
+          <div className="today-actions">
+            <button type="button" className="squish-btn today-start" onClick={() => onStartReview(undefined, 'due')}>
+              开始复习
+            </button>
+            {sizes.length > 0 && (
+              <div className="size-row" role="group" aria-label="这次刷几张">
+                {sizes.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    className="size-opt"
+                    aria-pressed={count === n}
+                    onClick={() => onChangeSessionSize(n)}
+                  >
+                    {n} 张
+                  </button>
+                ))}
                 <button
                   type="button"
-                  className="btn btn-sm"
-                  disabled={d.due === 0}
-                  onClick={() => onStartReview(d.deckId, 'due')}
+                  className="size-opt"
+                  aria-pressed={count === totalDue}
+                  onClick={() => onChangeSessionSize(null)}
                 >
-                  复习
+                  全部 {totalDue} 张
                 </button>
               </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {totalLeeches > 0 && (
+        <button type="button" className="leech-line" onClick={() => onStartReview(undefined, 'leeches')}>
+          <span>有 {totalLeeches} 张总是记不住</span>
+          <span className="leech-go">单独练</span>
+        </button>
+      )}
+
+      {!isEmpty && (
+        <section>
+          <div className="deck-head">
+            <h2>{totalDue > 0 ? '只刷一组' : '卡组'}</h2>
+            <div className="deck-tools">
+              <button
+                type="button"
+                className="icon-btn"
+                title="在访达中打开卡片文件夹"
+                aria-label="在访达中打开卡片文件夹"
+                onClick={onOpenDecksFolder}
+              >
+                <FolderOpen size={16} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                title="新建卡组"
+                aria-label="新建卡组"
+                aria-expanded={newDeck !== null}
+                onClick={() => setNewDeck((v) => (v === null ? '' : null))}
+              >
+                <Plus size={16} />
+              </button>
+            </div>
+          </div>
+
+          {newDeck !== null && (
+            <form
+              className="deck-new"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void onCreateDeck(newDeck);
+              }}
+            >
+              <input
+                className="input"
+                aria-label="新卡组的名字"
+                placeholder="给新卡组起个名字，按回车创建"
+                value={newDeck}
+                autoFocus
+                onChange={(e) => setNewDeck(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setNewDeck(null);
+                }}
+              />
+            </form>
+          )}
+
+          {groupDecks(overview.decks).map(({ group, decks }) => (
+            <div key={group ?? ''} className="deck-group">
+              {group && <h3>{group}</h3>}
+              {decks.map(({ deck: d, name }) => (
+                <div key={d.deckId} className="deck-line">
+                  <button
+                    type="button"
+                    className="deck-start"
+                    title={d.due > 0 ? `刷 ${sessionCount(sessionSize, d.due)} 张` : '查看卡片'}
+                    onClick={() => (d.due > 0 ? onStartReview(d.deckId, 'due') : onOpenDeck(d.deckId))}
+                  >
+                    <span className="deck-label">{name}</span>
+                    {d.leechCount > 0 && <span className="deck-note danger">{d.leechCount} 张难记</span>}
+                    {d.lockedCount > 0 && <span className="deck-note">{d.lockedCount} 张待解锁</span>}
+                    <span className="deck-due">{d.due > 0 ? `${d.due} 张` : totalDue > 0 ? '刷完了' : ''}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn deck-edit"
+                    title="查看和编辑卡片"
+                    aria-label={`查看和编辑${name}的卡片`}
+                    onClick={() => onOpenDeck(d.deckId)}
+                  >
+                    <Edit size={16} />
+                  </button>
+                </div>
+              ))}
             </div>
           ))}
-        </div>
+        </section>
       )}
     </div>
   );

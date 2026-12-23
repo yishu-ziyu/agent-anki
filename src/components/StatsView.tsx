@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw } from '../icons.js';
 import type { HeatmapDay, HistogramBin, RetentionWindow, StudyStatsPayload } from '../types.js';
 import { ipc } from '../ipc.js';
 

@@ -1,5 +1,5 @@
 import { useRef, useState, type ClipboardEvent, type PointerEvent } from 'react';
-import { ImagePlus, Layers, Trash2, X } from 'lucide-react';
+import { ImagePlus, Layers, Trash2, X } from '../icons.js';
 import type { DeckSummary, OcclusionMask, StoredMediaRef } from '../types.js';
 import { ipc } from '../ipc.js';
 import { normalizeMediaUrl } from './MarkdownText.js';

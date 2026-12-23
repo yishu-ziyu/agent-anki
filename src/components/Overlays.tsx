@@ -1,5 +1,5 @@
 import { useEffect, useState, type ClipboardEvent } from 'react';
-import { ImagePlus, Plus, Search, Volume2, X } from 'lucide-react';
+import { ImagePlus, Plus, Search, Volume2, X } from '../icons.js';
 import type { DeckSummary, SearchHit } from '../types.js';
 import { ipc } from '../ipc.js';
 

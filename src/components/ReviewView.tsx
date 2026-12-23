@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, MessageSquare, RotateCcw, Send, Type, X } from 'lucide-react';
+import { ArrowLeft, Check, MessageSquare, RotateCcw, Send, Type, X } from '../icons.js';
 import type {
   CardRewriteSuggestion,
   CardWithState,
@@ -7,6 +7,8 @@ import type {
   TutorMessage,
 } from '../types.js';
 import { ipc } from '../ipc.js';
+import { deckLabel } from '../deckLabel.js';
+import { sessionCount, type SessionSize } from '../session.js';
 import { MarkdownText } from './MarkdownText.js';
 
 import type { CjkFontName } from './SettingsView.js';
@@ -16,7 +18,9 @@ interface ReviewViewProps {
   passFailMode: boolean;
   cjkFont: CjkFontName;
   hasKimiKey: boolean;
-  title: string;
+  dueLeft: number;
+  sessionSize: SessionSize;
+  onContinue: () => void;
   onExit: () => void;
   onToggleCjkFont: () => void;
   onGoSettings: () => void;
@@ -42,7 +46,9 @@ export function ReviewView({
   passFailMode,
   cjkFont,
   hasKimiKey,
-  title,
+  dueLeft,
+  sessionSize,
+  onContinue,
   onExit,
   onToggleCjkFont,
   onGoSettings,
@@ -53,7 +59,7 @@ export function ReviewView({
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [reviewedCount, setReviewedCount] = useState(0);
+  const [history, setHistory] = useState<{ id: string; rating: ReviewRating }[]>([]);
   const [canUndo, setCanUndo] = useState(false);
   const [nudgeCard, setNudgeCard] = useState<CardWithState | null>(null);
 
@@ -68,6 +74,7 @@ export function ReviewView({
 
   const shownAt = useRef<number>(Date.now());
   const tutorEndRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setQueue(initialCards);
@@ -78,12 +85,18 @@ export function ReviewView({
     setSuggestion(null);
     setAppliedOnce(false);
     setNudgeCard(null);
+    setHistory([]);
+    setCanUndo(false);
     shownAt.current = Date.now();
   }, [initialCards]);
 
   const current = queue[index] ?? null;
   const activeCardIdRef = useRef<string | null>(current?.id ?? null);
   activeCardIdRef.current = current?.id ?? null;
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [index]);
 
   useEffect(() => {
     tutorEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -107,7 +120,7 @@ export function ReviewView({
     try {
       const updated = await ipc.reviewCard(current.id, rating, elapsed);
       setCanUndo(true);
-      setReviewedCount((c) => c + 1);
+      setHistory((h) => [...h, { id: current.id, rating }]);
 
       if (rating === 'again') {
         setNudgeCard(updated.isLeech ? updated : null);
@@ -140,10 +153,11 @@ export function ReviewView({
       if (!undone) return;
       const targetIdx = Math.max(0, index - 1);
       setIndex(targetIdx);
-      setReviewedCount((c) => Math.max(0, c - 1));
+      setHistory((h) => h.slice(0, -1));
       if (undone.card) {
+        // Drop the repeat that "没记住" queued, otherwise the card would show up twice.
         setQueue((prev) => {
-          const next = [...prev];
+          const next = prev.filter((c, i) => i <= targetIdx || c.id !== undone.card!.id);
           next[targetIdx] = undone.card!;
           return next;
         });
@@ -292,217 +306,204 @@ export function ReviewView({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  const progressPct = queue.length > 0 ? Math.min(100, Math.round((index / queue.length) * 100)) : 100;
+  // A forgotten card comes back later in the queue, so count cards, not queue slots.
+  const left = new Set(queue.slice(index).map((c) => c.id));
+  const done = new Set(history.map((h) => h.id).filter((id) => !left.has(id)));
+  const total = left.size + done.size;
+  const progressPct = total > 0 ? Math.round((done.size / total) * 100) : 100;
 
   if (!current) {
+    const forgotten = new Set(history.filter((h) => h.rating === 'again').map((h) => h.id)).size;
+    const firstTry = done.size - forgotten;
+    const next = sessionCount(sessionSize, dueLeft);
     return (
       <div className="review-wrap">
-        <header className="surface-bar" data-tauri-drag-region>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onExit}>
-            <ArrowLeft size={14} />
-            返回今日复习
-          </button>
-          <span className="rail-count">本轮已完成 {reviewedCount} 张</span>
-        </header>
-        <div className="review-stage">
-          <div className="study-column empty-box">
-            <h3>这一组复习完成了</h3>
-            <p>本轮共完成 {reviewedCount} 次回忆练习，排期与同步事件已写入本地数据库。</p>
-            <button type="button" className="squish-btn" onClick={onExit}>
-              回到今日概览
+        <header className="surface-bar clean" data-tauri-drag-region />
+        <div className="finish">
+          <h1 className="today-title">这组刷完了</h1>
+          <p className="today-sub">
+            {forgotten === 0
+              ? `${done.size} 张全都记得。`
+              : `${done.size} 张里，${firstTry} 张一次就想起来，${forgotten} 张多练了几遍。`}
+          </p>
+          <div className="btn-row today-actions">
+            <button type="button" className="squish-btn today-start" autoFocus onClick={onExit}>
+              先到这里
             </button>
+            {next > 0 && (
+              <button type="button" className="btn btn-ghost" onClick={onContinue}>
+                再刷 {next} 张
+              </button>
+            )}
           </div>
         </div>
       </div>
     );
   }
 
+  const { group, name } = deckLabel(current.deckName);
+  // Imported cards carry their own deck name as the source, which the top bar already shows.
+  const source = current.source && current.source !== current.deckName ? current.source : null;
+  const stampedAt = current.meta?.stampedAt;
+  const grades: { rating: ReviewRating; label: string; interval: string; tone: string }[] = passFailMode
+    ? [
+        { rating: 'again', label: '没记住', interval: current.intervalPreview.again, tone: ' again' },
+        { rating: 'good', label: '记住了', interval: current.intervalPreview.good, tone: ' good' },
+      ]
+    : [
+        { rating: 'again', label: '没记住', interval: current.intervalPreview.again, tone: ' again' },
+        { rating: 'hard', label: '吃力', interval: current.intervalPreview.hard, tone: '' },
+        { rating: 'good', label: '记住了', interval: current.intervalPreview.good, tone: ' good' },
+        { rating: 'easy', label: '轻松', interval: current.intervalPreview.easy, tone: '' },
+      ];
+
   return (
     <div className="review-wrap">
-      <header className="surface-bar" data-tauri-drag-region>
+      <header className="surface-bar clean" data-tauri-drag-region>
         <div className="crumbs">
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onExit}>
-            <ArrowLeft size={14} />
-            返回
+          <button type="button" className="icon-btn" title="返回今日复习" aria-label="返回今日复习" onClick={onExit}>
+            <ArrowLeft size={16} />
           </button>
-          <span>{title || current.deckName}</span>
-          {current.isLeech && <span className="pill leech">累计遗忘 {current.fsrs.lapses} 次</span>}
+          <span className="review-deck">{group ? `${group} / ${name}` : name}</span>
+          {current.isLeech && <span className="pill leech">忘过 {current.fsrs.lapses} 次</span>}
         </div>
         <div className="btn-row">
-          <button
-            type="button"
-            className="icon-btn"
-            title={cjkFont === 'songti' ? '切换为霞鹜文楷 (LXGW WenKai)' : '切换为宋体-简 (Songti SC)'}
-            aria-label="切换中文字体"
-            onClick={onToggleCjkFont}
-          >
-            <Type size={15} />
-          </button>
           {canUndo && (
             <button type="button" className="btn btn-sm btn-ghost" onClick={handleUndo}>
-              <RotateCcw size={13} />
+              <RotateCcw size={14} />
               撤销 <span className="kbd">Z</span>
             </button>
           )}
-          <span className="rail-count">
-            {Math.min(index + 1, queue.length)} / {queue.length}
-          </span>
+          <button
+            type="button"
+            className="icon-btn"
+            title={cjkFont === 'songti' ? '换成霞鹜文楷' : '换成宋体'}
+            aria-label="切换中文字体"
+            onClick={onToggleCjkFont}
+          >
+            <Type size={16} />
+          </button>
+          <span className="review-left">还剩 {left.size} 张</span>
         </div>
       </header>
 
-      <div className="progress-rail">
+      <div
+        className="progress-rail"
+        role="progressbar"
+        aria-label="本组进度"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={done.size}
+      >
         <div className="progress-fill" style={{ width: `${progressPct}%` }} />
       </div>
 
       <div className={`review-grid${tutorOpen ? ' split' : ''}`}>
         <main className="review-stage">
-          <article className="study-column selectable">
-            <MarkdownText
-              text={current.question}
-              className="study-question"
-              occlusion={current.meta?.io}
-              revealed={revealed}
-              cardKey={current.id}
-            />
+          <div className="review-scroll" ref={scrollRef}>
+            <article className="study-column selectable">
+              <MarkdownText
+                text={current.question}
+                className="study-question"
+                occlusion={current.meta?.io}
+                revealed={revealed}
+                cardKey={current.id}
+              />
 
-            {revealed && (
-              <div className="study-reveal">
-                <div className="study-divider" />
-                <MarkdownText
-                  text={current.answer}
-                  className="study-answer"
-                  occlusion={current.meta?.io}
-                  revealed={true}
-                  cardKey={`${current.id}:ans`}
-                />
+              {revealed && (
+                <div className="study-reveal">
+                  <div className="study-divider" />
+                  <MarkdownText
+                    text={current.answer}
+                    className="study-answer"
+                    occlusion={current.meta?.io}
+                    revealed={true}
+                    cardKey={`${current.id}:ans`}
+                  />
 
-                {current.hint && (
-                  <div className="study-hint">
-                    <strong>记忆提示：</strong>
-                    {current.hint}
-                  </div>
-                )}
+                  {current.hint && <div className="study-hint">{current.hint}</div>}
 
-                {(current.source || current.meta?.stampedAt) && (
-                  <div className="study-source">
-                    {current.source && <span>来源：{current.source}</span>}
-                    {current.source && current.meta?.stampedAt && <span> · </span>}
-                    {current.meta?.stampedAt && (
-                      <span>
-                        时间戳：{current.meta.stampedAt}
-                        {current.meta.volatile ? '（易过时）' : ''}
-                      </span>
-                    )}
-                    {isVolatileStale(current.meta?.stampedAt, current.meta?.volatile) && (
-                      <span> · 已超 6 个月，注意核对是否过时</span>
-                    )}
-                  </div>
-                )}
+                  {(source || stampedAt) && (
+                    <div className="study-source">
+                      {source && <span>来源：{source}</span>}
+                      {stampedAt && (
+                        <span>
+                          记于 {stampedAt}
+                          {isVolatileStale(stampedAt, current.meta?.volatile) && '，已超过半年，留意是否过时'}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {!tutorOpen && (
+                    <button type="button" className="ask-line" onClick={() => setTutorOpen(true)}>
+                      <MessageSquare size={16} />
+                      没懂，聊一下 <span className="kbd">T</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </article>
+
+            {nudgeCard && !tutorOpen && (
+              <div className="leech-nudge">
+                <span>上一张已经忘过 {nudgeCard.fsrs.lapses} 次，可能是卡片本身不好记。</span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    const target = nudgeCard;
+                    setNudgeCard(null);
+                    setQueue((prev) => {
+                      const nextQ = [...prev];
+                      nextQ.splice(index, 0, target);
+                      return nextQ;
+                    });
+                    setRevealed(true);
+                    setTutorOpen(true);
+                  }}
+                >
+                  改改这张卡
+                </button>
               </div>
             )}
-          </article>
+          </div>
 
-          {!revealed ? (
-            <div className="study-controls centered">
-              <button
-                type="button"
-                className="squish-btn"
-                onClick={() => setRevealed(true)}
-              >
-                显示答案 <span className="kbd">Space</span>
+          <div className="review-dock">
+            {!revealed ? (
+              <button type="button" className="dock-btn grade" onClick={() => setRevealed(true)}>
+                显示答案 <span className="kbd">空格</span>
               </button>
-            </div>
-          ) : (
-            <div className="study-controls">
-              <div className="btn-row">
+            ) : (
+              grades.map((g, i) => (
                 <button
+                  key={g.rating}
                   type="button"
-                  className="btn btn-danger"
+                  className={`dock-btn grade${g.tone}`}
                   disabled={submitting}
-                  onClick={() => handleGrade('again')}
+                  title={`${g.interval}后再复习`}
+                  onClick={() => handleGrade(g.rating)}
                 >
-                  没记住 <span className="btn-interval">{current.intervalPreview.again}</span>
-                  <span className="kbd">1</span>
+                  <span>{g.label}</span>
+                  <span className="btn-interval">{g.interval}后</span>
+                  <span className="kbd">{i + 1}</span>
                 </button>
-                {!passFailMode && (
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={submitting}
-                    onClick={() => handleGrade('hard')}
-                  >
-                    吃力 <span className="btn-interval">{current.intervalPreview.hard}</span>
-                    <span className="kbd">2</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn btn-ok"
-                  disabled={submitting}
-                  onClick={() => handleGrade('good')}
-                >
-                  记住了 <span className="btn-interval">{current.intervalPreview.good}</span>
-                  <span className="kbd">{passFailMode ? '2' : '3'}</span>
-                </button>
-                {!passFailMode && (
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={submitting}
-                    onClick={() => handleGrade('easy')}
-                  >
-                    轻松 <span className="btn-interval">{current.intervalPreview.easy}</span>
-                    <span className="kbd">4</span>
-                  </button>
-                )}
-              </div>
-
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => setTutorOpen((o) => !o)}
-              >
-                <MessageSquare size={14} />
-                {tutorOpen ? '收起 Kimi' : '没懂，聊一下'} <span className="kbd">T</span>
-              </button>
-            </div>
-          )}
-
-          {nudgeCard && !tutorOpen && (
-            <div className="leech-nudge">
-              <span>上一张卡已累计遗忘 {nudgeCard.fsrs.lapses} 次，已记录本次遗忘；可直接召回诊断重构：</span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  const target = nudgeCard;
-                  setNudgeCard(null);
-                  setQueue((prev) => {
-                    const nextQ = [...prev];
-                    nextQ.splice(index, 0, target);
-                    return nextQ;
-                  });
-                  setRevealed(true);
-                  setTutorOpen(true);
-                }}
-              >
-                打开重构诊断
-              </button>
-            </div>
-          )}
+              ))
+            )}
+          </div>
         </main>
 
         {tutorOpen && (
           <aside className="tutor-pane" aria-label="Kimi 私教伴学">
             <div className="tutor-head">
-              <span>Kimi 私教 · 围绕当前卡片</span>
+              <span>和 Kimi 聊这张卡</span>
               <button
                 type="button"
                 className="icon-btn"
                 aria-label="关闭 Kimi 面板"
                 onClick={() => setTutorOpen(false)}
               >
-                <X size={15} />
+                <X size={16} />
               </button>
             </div>
 
@@ -521,7 +522,7 @@ export function ReviewView({
               {tutorMsgs.length === 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ fontSize: 13, color: 'var(--muted-fg)' }}>
-                    卡壳处直接发问，或用自己的话复述一遍让我检查理解：
+                    卡在哪儿直接问，或用自己的话讲一遍。
                   </div>
                   <button
                     type="button"
@@ -529,7 +530,7 @@ export function ReviewView({
                     disabled={tutorLoading}
                     onClick={() => openTutorAndAsk('explain')}
                   >
-                    用直白因果讲透这张卡的核心机制
+                    讲讲为什么
                   </button>
                   <button
                     type="button"
@@ -537,12 +538,12 @@ export function ReviewView({
                     disabled={tutorLoading}
                     onClick={() => openTutorAndAsk('rephrase')}
                   >
-                    出个具体场景，考考我是不是真懂了
+                    出个场景考考我
                   </button>
                   <input
                     className="input"
                     style={{ fontSize: 12.5, marginTop: 4 }}
-                    placeholder="重构前可补一句你的项目/真实场景（可选，破除干扰）"
+                    placeholder="可以补一句你自己的真实场景"
                     value={personalAnchor}
                     onChange={(e) => setPersonalAnchor(e.target.value)}
                   />
@@ -552,7 +553,7 @@ export function ReviewView({
                     disabled={tutorLoading}
                     onClick={() => openTutorAndAsk('rewrite')}
                   >
-                    这张卡不好记，帮我诊断并重构（可结合上方场景）
+                    这张不好记，帮我改
                   </button>
                 </div>
               ) : (
@@ -653,7 +654,7 @@ export function ReviewView({
             >
               <div className="pill-composer">
                 <input
-                  placeholder="追问细节，或用自己的话复述一遍…"
+                  placeholder="继续问…"
                   value={tutorInput}
                   onChange={(e) => setTutorInput(e.target.value)}
                   disabled={tutorLoading}

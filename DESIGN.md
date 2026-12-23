@@ -29,3 +29,10 @@ Strict Monochrome Study Instrument with real tonal structure (distilled directly
 ## 4. Typography & Motion
 - System sans (`-apple-system, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif`) with `"liga" 1, "calt" 1` and optional editorial serif toggle (`Georgia, "Songti SC", serif`) for study questions.
 - Zero animation on high-frequency keyboard grading (`Space` / `1` / `2` / `Z`). `prefers-reduced-motion` honored globally.
+
+## 5. Home & Review Decisions
+- **Finishable groups**: home offers one group (10 / 20 / 40 / all, default 20, remembered in `aa:sessionSize`) instead of leading with the whole backlog.
+- **One place per thing**: decks live on home, grouped by folder; the sidebar only navigates. Each screen has one primary button.
+- **Still hands, still eyes**: the question keeps its position when the answer opens; show-answer and grade buttons share one fixed spot. Toasts stay above it.
+- **Progress counts cards, not queue slots**: a forgotten card returns without making the remaining count grow.
+- **Icons**: import from `src/icons.tsx` only (Phosphor, MIT).

@@ -12,12 +12,12 @@
     "cli": "cargo run -p anki-cli --quiet --"
   },
   "dependencies": {
+    "@phosphor-icons/react": "2.1.10",
     "@tauri-apps/api": "^2.12.5",
     "@tauri-apps/plugin-dialog": "^2.6.0",
     "@tauri-apps/plugin-global-shortcut": "^2.3.1",
     "@types/katex": "^0.16.8",
     "katex": "^0.19.1",
-    "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FileCode2, Play, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
+import { FileCode2, Play, Plus, RefreshCw, Save, Trash2 } from '../icons.js';
 import type { CardWithState } from '../types.js';
 import { ipc } from '../ipc.js';
 import { MarkdownText } from './MarkdownText.js';

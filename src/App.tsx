@@ -3,16 +3,15 @@ import { listen } from '@tauri-apps/api/event';
 import {
   AlertCircle,
   BarChart3,
-  BookOpen,
+  Cards,
   Download,
-  FileText,
   Inbox,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plus,
   Search,
   Settings,
-} from 'lucide-react';
+  SidebarIcon,
+} from './icons.js';
+import { loadSessionSize, saveSessionSize, sessionCount, type SessionSize } from './session.js';
 import type { CardWithState, WorkspaceOverview } from './types.js';
 import { ipc } from './ipc.js';
 import { HomeView } from './components/HomeView.js';
@@ -32,7 +31,7 @@ import { QuickCaptureSheet, SearchSpotlight } from './components/Overlays.js';
 type RouteState =
   | { kind: 'home' }
   | { kind: 'stats' }
-  | { kind: 'review'; cards: CardWithState[]; title: string }
+  | { kind: 'review'; cards: CardWithState[]; deckId?: string; mode: 'due' | 'leeches' }
   | { kind: 'deck'; deckId: string; deckName: string }
   | { kind: 'ingest' }
   | { kind: 'settings' };
@@ -43,12 +42,13 @@ export default function App() {
   const [route, setRoute] = useState<RouteState>({ kind: 'home' });
   const [importingAnki, setImportingAnki] = useState(false);
   const [toast, setToast] = useState<{ msg: string; isErr?: boolean } | null>(null);
-  const [creatingDeck, setCreatingDeck] = useState(false);
-  const [newDeckName, setNewDeckName] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('aa:sidebar') === '1');
+  // Reviewing starts with the rail folded so only the card is in sight.
+  const [reviewRailOpen, setReviewRailOpen] = useState(false);
+  const [sessionSize, setSessionSize] = useState<SessionSize>(loadSessionSize);
   const [themeMode, setThemeMode] = useState<ThemeMode>(
     () => (localStorage.getItem('aa:theme') as ThemeMode) || 'system'
   );
@@ -69,7 +69,14 @@ export default function App() {
     return () => mq.removeEventListener('change', onSys);
   }, [themeMode, accent, cjkFont]);
 
+  const inReview = route.kind === 'review';
+  const railCollapsed = inReview ? !reviewRailOpen : collapsed;
+
   const toggleSidebar = () => {
+    if (inReview) {
+      setReviewRailOpen((v) => !v);
+      return;
+    }
     setCollapsed((prev) => {
       const next = !prev;
       localStorage.setItem('aa:sidebar', next ? '1' : '0');
@@ -138,21 +145,27 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [inReview]);
 
-  const startReview = async (deckId?: string, mode: 'due' | 'leeches' = 'due') => {
+  const changeSessionSize = (size: SessionSize) => {
+    setSessionSize(size);
+    saveSessionSize(size);
+  };
+
+  const startReview = async (
+    deckId?: string,
+    mode: 'due' | 'leeches' = 'due',
+    size: SessionSize = mode === 'due' ? sessionSize : null
+  ) => {
     try {
-      const cards = await ipc.getCards(deckId, mode);
+      const found = await ipc.getCards(deckId, mode);
+      const cards = found.slice(0, sessionCount(size, found.length));
       if (cards.length === 0) {
         showToast(mode === 'leeches' ? '目前没有顽固错卡' : '目前没有到期卡片');
         return;
       }
-      const deckName = deckId
-        ? overview?.decks.find((d) => d.deckId === deckId)?.deckName ?? deckId
-        : mode === 'leeches'
-          ? '顽固错卡专攻'
-          : '今日到期队列';
-      setRoute({ kind: 'review', cards, title: deckName });
+      setReviewRailOpen(false);
+      setRoute({ kind: 'review', cards, deckId, mode });
     } catch (err) {
       showToast(String(err), true);
     }
@@ -174,13 +187,11 @@ export default function App() {
     }
   };
 
-  const handleCreateDeck = async () => {
-    const trimmed = newDeckName.trim();
+  const handleCreateDeck = async (name: string) => {
+    const trimmed = name.trim();
     if (!trimmed) return;
     try {
       const created = await ipc.createDeck(trimmed, trimmed);
-      setNewDeckName('');
-      setCreatingDeck(false);
       await refresh();
       setRoute({ kind: 'deck', deckId: created.deckId, deckName: trimmed });
       showToast(`已新建卡组 ${created.deckId}.md`);
@@ -210,39 +221,40 @@ export default function App() {
   }
 
   return (
-    <div className={`app-frame${collapsed ? ' collapsed' : ''}`}>
+    <div className={`app-frame${railCollapsed ? ' collapsed' : ''}`}>
       <aside className="sidebar" aria-label="主导航">
         <div className="sidebar-top" data-tauri-drag-region>
           <button
             type="button"
             className="collapse-btn"
-            aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
+            aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'}
             title="收起/展开侧栏 (⌘\)"
             onClick={toggleSidebar}
           >
-            {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            <SidebarIcon size={17} />
           </button>
         </div>
-
-        <button
-          type="button"
-          className="squish-btn full"
-          title="快记一张卡片 (⌘N / ⌘⇧K)"
-          onClick={() => setCaptureOpen(true)}
-        >
-          <Plus size={15} strokeWidth={2.4} style={{ flexShrink: 0 }} />
-          <span className="hide-collapsed">快记一张</span>
-        </button>
 
         <div className="sidebar-scroll">
           <nav className="rail-section">
             <button
               type="button"
               className="rail-row"
+              title="快记一张卡片 (⌘N / ⌘⇧K)"
+              onClick={() => setCaptureOpen(true)}
+            >
+              <Plus size={16} />
+              <span className="rail-row-label hide-collapsed">快记一张</span>
+              <span className="kbd hide-collapsed">⌘N</span>
+            </button>
+
+            <button
+              type="button"
+              className="rail-row"
               title="搜索全部卡片 (⌘K)"
               onClick={() => setSearchOpen(true)}
             >
-              <Search size={15} strokeWidth={1.8} style={{ flexShrink: 0 }} />
+              <Search size={16} />
               <span className="rail-row-label hide-collapsed">搜索</span>
               <span className="kbd hide-collapsed">⌘K</span>
             </button>
@@ -253,11 +265,8 @@ export default function App() {
               title="今日复习"
               onClick={() => setRoute({ kind: 'home' })}
             >
-              <BookOpen size={15} strokeWidth={1.8} style={{ flexShrink: 0 }} />
+              <Cards size={16} />
               <span className="rail-row-label hide-collapsed">今日复习</span>
-              <span className={`rail-count hide-collapsed${overview.totalDue > 0 ? ' hot' : ''}`}>
-                {overview.totalDue}
-              </span>
             </button>
 
             <button
@@ -266,7 +275,7 @@ export default function App() {
               title="数据统计"
               onClick={() => setRoute({ kind: 'stats' })}
             >
-              <BarChart3 size={15} strokeWidth={1.8} style={{ flexShrink: 0 }} />
+              <BarChart3 size={16} />
               <span className="rail-row-label hide-collapsed">数据统计</span>
             </button>
 
@@ -276,9 +285,11 @@ export default function App() {
               title="收口审卡"
               onClick={() => setRoute({ kind: 'ingest' })}
             >
-              <Inbox size={15} strokeWidth={1.8} style={{ flexShrink: 0 }} />
+              <Inbox size={16} />
               <span className="rail-row-label hide-collapsed">收口审卡</span>
-              <span className="rail-count hide-collapsed">{overview.pendingDrafts}</span>
+              {overview.pendingDrafts > 0 && (
+                <span className="rail-count hide-collapsed">{overview.pendingDrafts}</span>
+              )}
             </button>
 
             <button
@@ -287,63 +298,14 @@ export default function App() {
               title="顽固错卡"
               onClick={() => startReview(undefined, 'leeches')}
             >
-              <AlertCircle size={15} strokeWidth={1.8} style={{ flexShrink: 0 }} />
+              <AlertCircle size={16} />
               <span className="rail-row-label hide-collapsed">顽固错卡</span>
-              <span className={`rail-count hide-collapsed${overview.totalLeeches > 0 ? ' danger' : ''}`}>
-                {overview.totalLeeches}
-              </span>
+              {overview.totalLeeches > 0 && (
+                <span className="rail-count danger hide-collapsed">{overview.totalLeeches}</span>
+              )}
             </button>
           </nav>
 
-          <div className="rail-section">
-            <div className="rail-head">
-              <span>Decks</span>
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ width: 22, height: 22 }}
-                aria-label="新建卡组"
-                onClick={() => setCreatingDeck((v) => !v)}
-              >
-                <Plus size={13} />
-              </button>
-            </div>
-
-            {creatingDeck && !collapsed && (
-              <form
-                style={{ padding: '2px 2px 6px' }}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleCreateDeck();
-                }}
-              >
-                <input
-                  className="input"
-                  style={{ padding: '6px 9px', fontSize: 12.5 }}
-                  placeholder="卡组名，回车创建"
-                  value={newDeckName}
-                  onChange={(e) => setNewDeckName(e.target.value)}
-                  autoFocus
-                />
-              </form>
-            )}
-
-            {overview.decks.map((d) => (
-              <button
-                key={d.deckId}
-                type="button"
-                title={d.deckName}
-                className={`rail-row${route.kind === 'deck' && route.deckId === d.deckId ? ' active' : ''}`}
-                onClick={() => setRoute({ kind: 'deck', deckId: d.deckId, deckName: d.deckName })}
-              >
-                <FileText size={14} strokeWidth={1.75} style={{ flexShrink: 0 }} />
-                <span className="rail-row-label hide-collapsed">{d.deckName}</span>
-                <span className={`rail-count hide-collapsed${d.due > 0 ? ' hot' : ''}`}>
-                  {d.due || d.total}
-                </span>
-              </button>
-            ))}
-          </div>
         </div>
 
         <div className="sidebar-foot">
@@ -354,7 +316,7 @@ export default function App() {
             disabled={importingAnki}
             onClick={() => handleImportAnki()}
           >
-            <Download size={14} strokeWidth={1.8} style={{ flexShrink: 0 }} />
+            <Download size={16} />
             <span className="rail-row-label hide-collapsed">
               {importingAnki ? '正在导入…' : '导入本机 Anki'}
             </span>
@@ -365,7 +327,7 @@ export default function App() {
             className={`rail-row${route.kind === 'settings' ? ' active' : ''}`}
             onClick={() => setRoute({ kind: 'settings' })}
           >
-            <Settings size={14} strokeWidth={1.8} style={{ flexShrink: 0 }} />
+            <Settings size={16} />
             <span className="rail-row-label hide-collapsed">设置</span>
           </button>
         </div>
@@ -375,7 +337,6 @@ export default function App() {
         {route.kind !== 'review' && (
           <div className="surface-bar clean" data-tauri-drag-region>
             <span className="crumbs">
-              {route.kind === 'home' && 'Agent Anki · FSRS-7'}
               {route.kind === 'stats' && '学习数据统计'}
               {route.kind === 'deck' && `${route.deckName} · ${route.deckId}.md`}
               {route.kind === 'ingest' && '资料收口与审卡'}
@@ -390,7 +351,15 @@ export default function App() {
             passFailMode={passFailMode}
             cjkFont={cjkFont}
             hasKimiKey={overview.hasKimiKey}
-            title={route.title}
+            dueLeft={
+              route.mode === 'leeches'
+                ? 0
+                : route.deckId
+                  ? (overview.decks.find((d) => d.deckId === route.deckId)?.due ?? 0)
+                  : overview.totalDue
+            }
+            sessionSize={sessionSize}
+            onContinue={() => void startReview(route.deckId, route.mode)}
             onExit={() => {
               void refresh();
               setRoute({ kind: 'home' });
@@ -406,14 +375,16 @@ export default function App() {
               <HomeView
                 overview={overview}
                 importingAnki={importingAnki}
-                onStartReview={startReview}
+                sessionSize={sessionSize}
+                onChangeSessionSize={changeSessionSize}
+                onStartReview={(deckId, mode) => void startReview(deckId, mode)}
                 onOpenDeck={(deckId) => {
                   const found = overview.decks.find((d) => d.deckId === deckId);
                   setRoute({ kind: 'deck', deckId, deckName: found?.deckName ?? deckId });
                 }}
-                onGoIngest={() => setRoute({ kind: 'ingest' })}
                 onImportAnki={() => handleImportAnki()}
                 onOpenQuickCapture={() => setCaptureOpen(true)}
+                onCreateDeck={handleCreateDeck}
                 onOpenDecksFolder={() => void ipc.openDecksFolder()}
               />
             )}
@@ -425,7 +396,7 @@ export default function App() {
                 deckId={route.deckId}
                 deckName={route.deckName}
                 refreshToken={refreshToken}
-                onStartReview={(deckId) => startReview(deckId, 'due')}
+                onStartReview={(deckId) => startReview(deckId, 'due', null)}
                 onDataChanged={refresh}
                 onToast={showToast}
               />
@@ -475,7 +446,7 @@ export default function App() {
           className={`mobile-tab${route.kind === 'home' ? ' active' : ''}`}
           onClick={() => setRoute({ kind: 'home' })}
         >
-          <BookOpen size={18} />
+          <Cards size={18} />
           <span>今日</span>
         </button>
         <button

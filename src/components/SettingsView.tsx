@@ -11,7 +11,7 @@ import {
   RotateCcw,
   Save,
   ShieldCheck,
-} from 'lucide-react';
+} from '../icons.js';
 import type {
   AnkiConnectStatus,
   FsrsOptimizationReport,
