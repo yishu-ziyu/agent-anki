@@ -15,6 +15,7 @@ import { loadSessionSize, saveSessionSize, sessionCount, type SessionSize } from
 import type { CardWithState, WorkspaceOverview } from './types.js';
 import { ipc } from './ipc.js';
 import { HomeView } from './components/HomeView.js';
+import { MakeView } from './components/MakeView.js';
 import { ReviewView } from './components/ReviewView.js';
 import { DeckView } from './components/DeckView.js';
 import { IngestView } from './components/IngestView.js';
@@ -30,6 +31,7 @@ import { QuickCaptureSheet, SearchSpotlight } from './components/Overlays.js';
 
 type RouteState =
   | { kind: 'home' }
+  | { kind: 'make' }
   | { kind: 'stats' }
   | { kind: 'review'; cards: CardWithState[]; deckId?: string; mode: 'due' | 'leeches' }
   | { kind: 'deck'; deckId: string; deckName: string }
@@ -99,10 +101,16 @@ export default function App() {
     setOverview(ov);
     setPassFailMode(settings.passFailMode);
     setRefreshToken((n) => n + 1);
+    return ov;
   }, []);
 
   useEffect(() => {
-    void refresh().catch((err) => showToast(String(err), true));
+    void refresh()
+      .then((ov) => {
+        // Nothing to review yet, so start with making the first card.
+        if (ov.totalCards === 0) setRoute({ kind: 'make' });
+      })
+      .catch((err) => showToast(String(err), true));
   }, [refresh, showToast]);
 
   useEffect(() => {
@@ -116,7 +124,7 @@ export default function App() {
     });
 
     void listen('quick-capture', () => {
-      setCaptureOpen(true);
+      setRoute({ kind: 'make' });
     }).then((fn) => {
       unlistenCapture = fn;
     });
@@ -134,7 +142,7 @@ export default function App() {
         setSearchOpen((v) => !v);
       } else if ((e.metaKey || e.ctrlKey) && (e.key === 'n' || e.key === 'N')) {
         e.preventDefault();
-        setCaptureOpen(true);
+        setRoute({ kind: 'make' });
       } else if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
         e.preventDefault();
         toggleSidebar();
@@ -239,12 +247,12 @@ export default function App() {
           <nav className="rail-section">
             <button
               type="button"
-              className="rail-row"
-              title="快记一张卡片 (⌘N / ⌘⇧K)"
-              onClick={() => setCaptureOpen(true)}
+              className={`rail-row${route.kind === 'make' ? ' active' : ''}`}
+              title="做一张卡 (⌘N / ⌘⇧K)"
+              onClick={() => setRoute({ kind: 'make' })}
             >
               <Plus size={16} />
-              <span className="rail-row-label hide-collapsed">快记一张</span>
+              <span className="rail-row-label hide-collapsed">做一张卡</span>
               <span className="kbd hide-collapsed">⌘N</span>
             </button>
 
@@ -383,9 +391,18 @@ export default function App() {
                   setRoute({ kind: 'deck', deckId, deckName: found?.deckName ?? deckId });
                 }}
                 onImportAnki={() => handleImportAnki()}
-                onOpenQuickCapture={() => setCaptureOpen(true)}
+                onOpenQuickCapture={() => setRoute({ kind: 'make' })}
                 onCreateDeck={handleCreateDeck}
                 onOpenDecksFolder={() => void ipc.openDecksFolder()}
+              />
+            )}
+
+            {route.kind === 'make' && (
+              <MakeView
+                hasKimiKey={overview.hasKimiKey}
+                onOpenForm={() => setCaptureOpen(true)}
+                onDataChanged={refresh}
+                onToast={showToast}
               />
             )}
 
@@ -465,9 +482,9 @@ export default function App() {
           <Inbox size={18} />
           <span>收口</span>
         </button>
-        <button type="button" className="mobile-tab" onClick={() => setCaptureOpen(true)}>
+        <button type="button" className="mobile-tab" onClick={() => setRoute({ kind: 'make' })}>
           <Plus size={18} />
-          <span>快记</span>
+          <span>做卡</span>
         </button>
         <button
           type="button"

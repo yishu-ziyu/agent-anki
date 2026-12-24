@@ -33,7 +33,7 @@ export function HomeView({
   const { totalDue, reviewedToday, totalLeeches } = overview;
   const count = sessionCount(sessionSize, totalDue);
   const sizes = SESSION_SIZES.filter((n) => n < totalDue);
-  const isEmpty = overview.decks.length === 0;
+  const isEmpty = overview.totalCards === 0;
 
   return (
     <div className="page-wrap home">
@@ -60,7 +60,7 @@ export function HomeView({
               {importingAnki ? '正在导入…' : '导入本机 Anki'}
             </button>
             <button type="button" className="btn" onClick={onOpenQuickCapture}>
-              快记一张
+              做一张卡
             </button>
           </div>
         </section>
@@ -72,7 +72,7 @@ export function HomeView({
           </p>
           <div className="btn-row today-actions">
             <button type="button" className="btn" onClick={onOpenQuickCapture}>
-              快记一张
+              做一张卡
             </button>
           </div>
         </section>

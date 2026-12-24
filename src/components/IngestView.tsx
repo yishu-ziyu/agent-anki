@@ -14,7 +14,7 @@ interface IngestViewProps {
   decks: DeckSummary[];
   hasKimiKey: boolean;
   onGoSettings: () => void;
-  onDataChanged: () => Promise<void>;
+  onDataChanged: () => Promise<unknown>;
   onToast: (msg: string, isErr?: boolean) => void;
 }
 

@@ -9,7 +9,7 @@ interface DeckViewProps {
   deckName: string;
   refreshToken: number;
   onStartReview: (deckId: string) => void;
-  onDataChanged: () => Promise<void>;
+  onDataChanged: () => Promise<unknown>;
   onToast: (msg: string, isErr?: boolean) => void;
 }
 

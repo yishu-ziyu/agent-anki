@@ -58,7 +58,7 @@ interface SettingsViewProps {
   onChangeTheme: (m: ThemeMode) => void;
   onChangeAccent: (a: AccentName) => void;
   onChangeCjkFont: (f: CjkFontName) => void;
-  onSaved: () => Promise<void>;
+  onSaved: () => Promise<unknown>;
   onImportAnki: (customPath?: string) => Promise<void>;
   importingAnki: boolean;
   onToast: (msg: string, isErr?: boolean) => void;
