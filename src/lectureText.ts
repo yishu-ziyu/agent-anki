@@ -503,6 +503,9 @@ export function spanText(glyphs: Glyph[], { from, to }: Span): string {
   return out.replace(/(?:\s*[.．…·]){4,}\s*$/, '').replace(/\s+/g, ' ').trim();
 }
 
+/** The characters as they stand, without joining lines. */
+export const glyphsText = (glyphs: Glyph[], { from, to }: Span) => textOf(glyphs, from, to);
+
 /** One box per line that the span touches. */
 export function spanBoxes(glyphs: Glyph[], { from, to }: Span): Box[] {
   const boxes: (Box & { line: number })[] = [];

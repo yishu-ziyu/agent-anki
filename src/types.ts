@@ -484,9 +484,14 @@ export interface AnkiConnectStatus {
   lastError: string | null;
 }
 
-/** What the AI says about one covered line, with the learner's own words that it rests on. */
-export interface RecitalVerdict {
-  line: number;
-  result: 'said' | 'wrong';
-  words: string;
+/** What the AI picked on one lecture page for the three weights of practice. */
+export interface DrillPlan {
+  /** `keep` is the opening that stays readable while the rest of the sentence is hidden. */
+  points: { line: number; words: string[]; keep: string }[];
+  questions: { ask: string; answer: string; lines: number[] }[];
+}
+
+export interface DrillVerdict {
+  right: boolean;
+  why: string;
 }

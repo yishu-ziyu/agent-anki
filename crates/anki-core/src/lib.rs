@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod anki_import;
 pub mod db;
+pub mod drill;
 pub mod kimi;
 pub mod lecture;
 pub mod markdown;

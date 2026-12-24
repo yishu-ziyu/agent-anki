@@ -11,10 +11,10 @@ import {
   type PageText,
   type Span,
 } from '../lectureText.js';
-import { coverBoxes } from '../recite.js';
+import { linesToLearn } from '../recite.js';
 import type { DocPage, LectureDoc } from '../lectureDoc.js';
 import type { Region } from '../types.js';
-import type { CoverLine } from './Recital.js';
+import type { DrillCover } from './Drill.js';
 
 export interface PageMark {
   key: string;
@@ -38,9 +38,9 @@ interface LecturePageProps {
   width: number;
   ratio: number;
   marks: PageMark[];
-  /** While the page is recited: the lines to hide. Nothing can be tapped then. */
-  cover?: CoverLine[];
-  /** Lines missed in the last recital that have no card yet. */
+  /** While the page is practised: what to hide. Nothing can be tapped then. */
+  cover?: DrillCover;
+  /** Lines missed in the last round that have no card yet. */
   missed?: string[];
   /** The mark whose two ends can be dragged. */
   activeKey: string | null;
@@ -71,6 +71,8 @@ function trimSpan(text: PageText, { from, to }: Span): Span {
   while (to > from && !LETTER.test(text.glyphs[to - 1].c)) to--;
   return { from, to };
 }
+
+const padded = (b: Box): Box => ({ x: b.x - b.h * 0.06, y: b.y - b.h * 0.12, w: b.w + b.h * 0.12, h: b.h * 1.24 });
 
 export const LecturePage = memo(function LecturePage({
   doc,
@@ -152,6 +154,16 @@ export const LecturePage = memo(function LecturePage({
       el.height = 0;
     };
   }, [near, page, scale]);
+
+  const now = cover?.spans.findIndex((s) => s.state === 'now');
+  useEffect(() => {
+    if (now === undefined || now < 0) return;
+    const spot = box.current?.querySelector('.cover-line.now');
+    const root = box.current?.closest('.lecture-scroll');
+    if (!spot || !root) return;
+    const [a, b] = [spot.getBoundingClientRect(), root.getBoundingClientRect()];
+    if (a.top < b.top + 40 || a.bottom > b.bottom - 40) spot.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [now, text]);
 
   const pointOf = (e: PointerEvent): [number, number] => {
     const r = box.current!.getBoundingClientRect();
@@ -260,6 +272,11 @@ export const LecturePage = memo(function LecturePage({
     width: b.w * scale,
     height: b.h * scale,
   });
+  /** The title stays, the text below it is put away. */
+  const sheetTop = (t: PageText) => {
+    const tops = linesToLearn(t, page!.height).map((l) => t.glyphs[l.span.from]);
+    return Math.min(...tops.map((g) => g.y - g.h * 0.4));
+  };
   const boxesOf = (span: Span) => (text ? spanBoxes(text.glyphs, span) : []);
 
   const live: Span | null =
@@ -289,13 +306,25 @@ export const LecturePage = memo(function LecturePage({
           {reading === 'busy' ? <span className="text-shimmer">正在认字…</span> : '这一页的字没认出来，可以拖个框剪图。'}
         </p>
       )}
-      {text && cover
-        ? cover.flatMap((line) =>
-            coverBoxes(text, line, line.shown).map((b, i) => (
-              <i key={`${line.span.from}-${i}`} className={`cover-line${line.said ? ' said' : ''}`} style={place(b)} />
-            ))
-          )
-        : null}
+      {text &&
+        cover?.spans.flatMap(({ span, state }) =>
+          boxesOf(span).map((b, i) => (
+            <i key={`${span.from}-${i}`} className={`cover-line ${state}`} style={place(padded(b))} />
+          ))
+        )}
+      {cover?.pictures.map(
+        ({ box: b, state }) => state === 'hidden' && <i key={`${b.x}-${b.y}`} className="cover-line hidden" style={place(b)} />
+      )}
+      {text && cover && cover.questions.length > 0 && (
+        <ol className="drill-sheet" style={{ top: sheetTop(text) * scale, fontSize: Math.min(20, Math.max(14, width * 0.021)) }}>
+          {cover.questions.map((q) => (
+            <li key={q.ask} className={q.state}>
+              {q.ask}
+              {(q.state === 'right' || q.state === 'wrong') && <small>{q.source}</small>}
+            </li>
+          ))}
+        </ol>
+      )}
       {text &&
         !cover &&
         missed?.flatMap((quote) => {

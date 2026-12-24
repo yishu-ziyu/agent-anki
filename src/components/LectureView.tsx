@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { FileUp, X } from '../icons.js';
+import { picturesUnder } from '../ink.js';
 import { ipc } from '../ipc.js';
-import { spanText, timesBefore, type PageText } from '../lectureText.js';
+import { spanText, timesBefore, type Box, type PageText } from '../lectureText.js';
 import { lookingAt } from '../ocr.js';
-import { linesToRecite, type Line } from '../recite.js';
+import { cardOf, PASS, stepsFor, WEIGHTS, type Step } from '../drill.js';
+import { linesToLearn, type Line } from '../recite.js';
 import { openLecture, type LectureDoc } from '../lectureDoc.js';
-import type { CardWithState, Lecture, LectureMark, Region, StoredMediaRef } from '../types.js';
+import type { CardWithState, DrillPlan, Lecture, LectureMark, Region, StoredMediaRef } from '../types.js';
 import { LecturePage, type PageMark, type Picked } from './LecturePage.js';
-import { Recital, type CoverLine, type RecitalPage, type RecitalResult } from './Recital.js';
+import { Drill, WeightPicker, type DrillCover } from './Drill.js';
 import { normalizeMediaUrl } from './MarkdownText.js';
 
 interface LectureViewProps {
@@ -33,17 +35,28 @@ const pageKey = (file: string) => `aa:lecture-page:${file}`;
 const PAGE_MAX = 860;
 /** A page forgotten whole must not turn into a pile: this many cards at a time. */
 const CARDS_AT_ONCE = 5;
-const QUESTIONS_AT_ONCE = 3;
 
-interface Recited extends RecitalResult {
+interface Practice {
   page: number;
-  context: string;
-  total: number;
-  /** Missed lines that had a card already. */
+  text: PageText;
+  lines: Line[];
+  pictures: (Box | null)[];
+  plan: DrillPlan;
+  weight: number;
+  steps: Step[];
+}
+
+/** What came of the last round. */
+interface Round {
+  practice: Practice;
+  right: number;
+  /** Missed ones that had a card already. */
   had: number;
   made: number;
-  left: Line[];
+  left: Step[];
 }
+
+const weightKey = (file: string, page: number) => `aa:drill:${file}:${page}`;
 
 const toItem = (card: CardWithState): Item => ({
   key: card.id,
@@ -72,12 +85,15 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
   const [flipped, setFlipped] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [width, setWidth] = useState(0);
-  const [recital, setRecital] = useState<RecitalPage | null>(null);
-  const [covered, setCovered] = useState<CoverLine[]>([]);
-  const [recited, setRecited] = useState<Recited | null>(null);
+  const [practice, setPractice] = useState<Practice | null>(null);
+  const [planning, setPlanning] = useState(false);
+  const [covered, setCovered] = useState<DrillCover>(NO_COVER);
+  const [round, setRound] = useState<Round | null>(null);
   const scroller = useRef<HTMLDivElement | null>(null);
   const itemsNow = useRef<Item[]>([]);
   itemsNow.current = items;
+  const fileNow = useRef(file);
+  fileNow.current = file;
 
   const lecture = lectures?.find((l) => l.file === file) ?? null;
 
@@ -128,8 +144,8 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     setDoc(null);
     setItems([]);
     setActive(null);
-    setRecital(null);
-    setRecited(null);
+    setPractice(null);
+    setRound(null);
     void (async () => {
       try {
         const [bytes, cards] = await Promise.all([ipc.readLecture(lecture.file), ipc.getCards(lecture.title, 'all')]);
@@ -298,52 +314,72 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     }
   };
 
-  const startRecital = async () => {
+  /** Start a round. A weight the page has nothing for is skipped. */
+  const begin = (on: Omit<Practice, 'weight' | 'steps'>, wanted: number) => {
+    const weight = [wanted, 0, 1, 2].find((w) => stepsFor(on.plan, on, w).length);
+    if (weight === undefined) return onToast('这一页没有挑出能考的句子。', true);
+    if (weight !== wanted) onToast(`这一页没有能考「${WEIGHTS[wanted].name}」的句子。`);
+    localStorage.setItem(weightKey(file!, on.page), String(weight));
+    setActive(null);
+    setRound(null);
+    setPractice({ ...on, weight, steps: stepsFor(on.plan, on, weight) });
+    goTo(on.page, 'instant');
+  };
+
+  const startPractice = async () => {
+    if (!hasKimiKey) return onToast('考什么由 AI 来挑，先到设置里填好 Kimi 的密钥。', true);
+    const [from, n] = [file!, page];
+    setPlanning(true);
     try {
-      const from = await doc!.page(page);
-      const text = await from.text();
-      const lines = linesToRecite(text, from.height);
-      if (!lines.length) return onToast('这一页没有整句的话可以背。', true);
-      setActive(null);
-      setRecited(null);
-      setCovered(lines.map((l) => ({ ...l, said: false, shown: 0 })));
-      setRecital({ page, text, lines });
-      goTo(page, 'instant');
+      const shown = await doc!.page(n);
+      const text = await shown.text();
+      const lines = linesToLearn(text, shown.height);
+      if (!lines.length) return onToast('这一页没有整句的话可以考。', true);
+      const others = text.spans.filter((s) => !lines.some((l) => l.span === s)).map((s) => spanText(text.glyphs, s));
+      const [plan, pictures] = await Promise.all([
+        ipc.planDrill(from, n, lines.map((l) => l.text), others),
+        picturesUnder(shown, text, lines),
+      ]);
+      if (fileNow.current !== from) return;
+      begin({ page: n, text, lines, pictures, plan }, Number(localStorage.getItem(weightKey(from, n)) ?? 0));
     } catch (err) {
       onToast(String(err), true);
+    } finally {
+      setPlanning(false);
     }
   };
 
-  /** Turn the next few missed lines into cards, first line of the page on top. */
-  const makeCards = async (from: Recited) => {
+  /** Turn the next few missed ones into cards, first of the page on top. */
+  const makeCards = async (from: Round) => {
     const now = from.left.slice(0, CARDS_AT_ONCE);
-    setRecited({ ...from, made: from.made + now.length, left: from.left.slice(now.length) });
-    const waiting = now
-      .slice()
-      .reverse()
-      .map((l) => add({ page: from.page, quote: l.text, context: from.context }, hasKimiKey ? 'asking' : 'choose'))
-      .reverse();
+    setRound({ ...from, made: from.made + now.length, left: from.left.slice(now.length) });
+    const { page: n, text } = from.practice;
+    for (const step of now.reverse()) {
+      const { draft, ...mark } = cardOf(step, text);
+      const item = add({ page: n, ...mark, context: '' }, 'asking');
+      try {
+        await settle(item.key, await ipc.addLectureCard(markOf(item), draft));
+      } catch (err) {
+        void drop(item);
+        onToast(String(err), true);
+      }
+    }
     setActive(null);
-    await Promise.all(
-      Array.from({ length: QUESTIONS_AT_ONCE }, async () => {
-        for (let item = waiting.shift(); item; item = waiting.shift()) await ask(item);
-      })
-    );
   };
 
-  const finishRecital = (result: RecitalResult) => {
-    const { page: n, text, lines } = recital!;
-    setRecital(null);
-    const left = result.missed.filter((l) => !itemsNow.current.some((i) => i.page === n && i.quote === l.text));
-    void makeCards({
-      ...result,
-      page: n,
-      context: text.spans.map((s) => spanText(text.glyphs, s)).join('\n'),
-      total: lines.length,
-      had: result.missed.length - left.length,
-      made: 0,
-      left,
+  const finish = (missed: Step[]) => {
+    const done = practice!;
+    const right = done.steps.length - missed.length;
+    const passed = right / done.steps.length >= PASS;
+    if (passed) localStorage.setItem(weightKey(file!, done.page), String(Math.min(done.weight + 1, WEIGHTS.length - 1)));
+    setPractice(null);
+    const left = missed.filter((s) => {
+      const card = cardOf(s, done.text);
+      return !itemsNow.current.some(
+        (i) => i.page === done.page && i.quote === card.quote && i.blank === card.blank && (!card.draft || i.card?.question === card.draft.question)
+      );
     });
+    void makeCards({ practice: done, right, had: missed.length - left.length, made: 0, left });
   };
 
   const handlers = useRef({ tap, blankOut, adjust, picture });
@@ -362,7 +398,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     return map;
   }, [items]);
 
-  const missedTexts = useMemo(() => recited?.left.map((l) => l.text), [recited]);
+  const missedTexts = useMemo(() => round?.left.map((l) => l.lines[0].text), [round]);
   const due = items.filter((i) => i.card?.isDue).length;
   const pick = () => void bringIn(ipc.pickLecture);
 
@@ -382,7 +418,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
           className="lecture-name"
           aria-label="换一份讲义"
           value={file ?? ''}
-          disabled={!!recital}
+          disabled={!!practice}
           onChange={(e) => open(lectures!.find((l) => l.file === e.target.value)!)}
         >
           {lectures?.map((l) => (
@@ -393,12 +429,14 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
           <button
             type="button"
             className="recite-btn"
-            onClick={() => (recital ? setRecital(null) : void startRecital())}
+            title="盖住这一页的一部分，一处一处考你"
+            disabled={planning}
+            onClick={() => (practice ? setPractice(null) : void startPractice())}
           >
-            {recital ? '不背了' : '合上背'}
+            {practice ? '不练了' : planning ? '正在挑考什么…' : '考我这页'}
           </button>
         )}
-        {doc && !recital && (
+        {doc && !practice && (
           <label className="lecture-count">
             <input
               key={page}
@@ -421,7 +459,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
         </button>
       </div>
 
-      <div className={`lecture-scroll${recital ? ' reciting' : ''}`} ref={scroller}>
+      <div className={`lecture-scroll${practice?.weight === 2 ? ' alone' : ''}`} ref={scroller}>
         {!doc && <p className="lecture-wait"><span className="text-shimmer">正在打开讲义…</span></p>}
         {doc && width > 0 &&
           Array.from({ length: doc.pageCount }, (_, i) => (
@@ -431,9 +469,9 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
               number={i + 1}
               width={width}
               ratio={ratio}
-              marks={recital?.page === i + 1 ? NONE : (byPage.get(i + 1) ?? NONE)}
-              cover={recital?.page === i + 1 ? covered : undefined}
-              missed={recited?.page === i + 1 ? missedTexts : undefined}
+              marks={practice?.page === i + 1 ? NONE : (byPage.get(i + 1) ?? NONE)}
+              cover={practice?.page === i + 1 ? covered : undefined}
+              missed={round?.practice.page === i + 1 ? missedTexts : undefined}
               activeKey={active}
               onTap={onTap}
               onBlank={onBlank}
@@ -445,18 +483,18 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
       </div>
 
       <section className="tray" aria-label="做好的卡" aria-live="polite">
-        {recital ? (
-          <Recital
-            key={recital.page}
-            recital={recital}
-            hasKimiKey={hasKimiKey}
+        {practice ? (
+          <Drill
+            key={`${practice.page}-${practice.weight}`}
+            weight={practice.weight}
+            steps={practice.steps}
             onCover={setCovered}
-            onDone={finishRecital}
-            onToast={onToast}
+            onWeight={(w) => begin(practice, w)}
+            onDone={finish}
           />
         ) : (
         <>
-        {items.length === 0 && doc && !recited && (
+        {items.length === 0 && doc && !round && (
           <p className="tray-empty">点一句，这里就多一张卡。<br />划几个字，就把那几个字挖空。<br />在图上拖个框，就把图剪下来。</p>
         )}
         {due > 0 && (
@@ -464,16 +502,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
             复习这 {due} 张
           </button>
         )}
-        {recited && (
-          <div className="recited">
-            <p>{summary(recited)}</p>
-            {recited.left.length > 0 && (
-              <button type="button" onClick={() => void makeCards(recited)}>
-                再做 {Math.min(CARDS_AT_ONCE, recited.left.length)} 张
-              </button>
-            )}
-          </div>
-        )}
+        {round && <RoundEnd round={round} onAgain={(w) => begin(round.practice, w)} onMore={() => void makeCards(round)} />}
         <div className="tray-list">
           {items.map((i) => (
             <TrayCard
@@ -500,16 +529,39 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
 
 const NONE: Item[] = [];
 
-function summary({ page, total, missed, wrong, helped, had, made, left }: Recited) {
-  if (!missed.length) return `第 ${page} 页 ${total} 句，都背出来了。`;
-  const why = [wrong && `${wrong} 句说反或说错了`, helped && `${helped} 句看了字才想起来`].filter(Boolean).join('，');
-  return [
-    `第 ${page} 页 ${total} 句，漏了 ${missed.length} 句${why && `，其中 ${why}`}。`,
-    had && `${had} 句本来就有卡。`,
-    made && (left.length ? `先做 ${made} 张，剩下的在讲义上标了黄。` : `做成 ${made} 张卡。`),
-  ]
-    .filter(Boolean)
-    .join('');
+const NO_COVER: DrillCover = { spans: [], pictures: [], questions: [] };
+
+function RoundEnd({ round, onAgain, onMore }: { round: Round; onAgain: (weight: number) => void; onMore: () => void }) {
+  const { practice, right, had, made, left } = round;
+  const { weight, steps } = practice;
+  const missed = steps.length - right;
+  const passed = right / steps.length >= PASS;
+  const last = weight === WEIGHTS.length - 1;
+  const next = passed && !last ? weight + 1 : weight;
+  return (
+    <div className="recited">
+      <WeightPicker weight={next} onWeight={onAgain} />
+      <p>
+        {WEIGHTS[weight].name} {steps.length} {weight === 2 ? '问' : '处'}，答对 {right}{' '}
+        {weight === 2 ? '问' : '处'}。
+        {passed ? (last ? '这一页你能自己讲明白了。' : `下次从「${WEIGHTS[next].name}」开始。`) : '不到四分之三，这一档再来一遍。'}
+      </p>
+      <button type="button" className="squish-btn tray-start" onClick={() => onAgain(next)}>
+        {passed && !last ? `接着练：${WEIGHTS[next].name}` : '再来一遍'}
+      </button>
+      {missed > 0 && (
+        <p>
+          {made > 0 && `没答对的${left.length ? '先' : ''}做成了 ${made} 张卡。`}
+          {had > 0 && `${had} 处本来就有卡。`}
+        </p>
+      )}
+      {left.length > 0 && (
+        <button type="button" className="recite-btn" onClick={onMore}>
+          再做 {Math.min(CARDS_AT_ONCE, left.length)} 张
+        </button>
+      )}
+    </div>
+  );
 }
 
 interface TrayCardProps {

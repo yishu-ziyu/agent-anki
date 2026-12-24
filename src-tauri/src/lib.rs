@@ -12,7 +12,8 @@ mod vision;
 
 use anki_core::{
     find_desktop_root,
-    lecture::{Lecture, LectureMark, QuestionDraft, RecitalVerdict},
+    drill::{DrillPlan, DrillTask, DrillVerdict},
+    lecture::{Lecture, LectureMark, QuestionDraft},
     media::{mime_from_ext, resolve_safe_media_path},
     AnkiImportResult, CardWithState, CurateLoopResult, DraftCard, FsrsOptimizationReport,
     KimiTestResult, OcclusionMask, PluginSummary, PublicSettings, RawDeckPayload, ReviewRating,
@@ -363,12 +364,24 @@ async fn draft_lecture_question(
 }
 
 #[tauri::command]
-async fn judge_recital(
+async fn plan_drill(
     state: State<'_, AppState>,
+    file: String,
+    page: u32,
     lines: Vec<String>,
+    others: Vec<String>,
+) -> Result<DrillPlan, String> {
+    state.ws.plan_drill(&file, page, &lines, &others).await.map_err(err_str)
+}
+
+#[tauri::command]
+async fn judge_drill(
+    state: State<'_, AppState>,
+    task: DrillTask,
+    source: String,
     said: String,
-) -> Result<Vec<RecitalVerdict>, String> {
-    state.ws.judge_recital(&lines, &said).await.map_err(err_str)
+) -> Result<DrillVerdict, String> {
+    state.ws.judge_drill(&task, &source, &said).await.map_err(err_str)
 }
 
 #[tauri::command]
@@ -949,7 +962,8 @@ pub fn run() {
             save_page_text,
             recognize_picture,
             draft_lecture_question,
-            judge_recital,
+            plan_drill,
+            judge_drill,
             add_lecture_card,
             add_lecture_picture,
             accept_draft,

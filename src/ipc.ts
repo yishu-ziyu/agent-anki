@@ -17,8 +17,9 @@ import type {
   OcclusionMask,
   PluginSummary,
   PublicSettings,
+  DrillPlan,
+  DrillVerdict,
   QuestionDraft,
-  RecitalVerdict,
   RawDeckPayload,
   ReviewRating,
   SaveRawResult,
@@ -169,7 +170,12 @@ export const ipc = {
   draftLectureQuestion: (quote: string, context: string) =>
     invoke<QuestionDraft>('draft_lecture_question', { quote, context }),
 
-  judgeRecital: (lines: string[], said: string) => invoke<RecitalVerdict[]>('judge_recital', { lines, said }),
+  planDrill: (file: string, page: number, lines: string[], others: string[]) =>
+    invoke<DrillPlan>('plan_drill', { file, page, lines, others }),
+
+  /** `shown` is the sentence with ____ for the hidden part, or the question. */
+  judgeDrill: (task: { shown: string; hidden: string }, source: string, said: string) =>
+    invoke<DrillVerdict>('judge_drill', { task, source, said }),
 
   addLectureCard: (mark: LectureMark, draft?: QuestionDraft) =>
     invoke<CardWithState>('add_lecture_card', { mark, draft: draft ?? null }),

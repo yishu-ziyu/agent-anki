@@ -1,6 +1,6 @@
-import { CJK, pictureBox, spanBoxes, spanText, type PageText, type Span } from './lectureText.js';
+import { CJK, pictureBox, spanText, type PageText, type Span } from './lectureText.js';
 
-/** One sentence to say from memory. */
+/** One sentence of a page. */
 export interface Line {
   span: Span;
   text: string;
@@ -12,10 +12,10 @@ const size = (s: string) =>
   Array.from(s.matchAll(/[\u3400-\u9fff]|[\p{L}\p{N}]+/gu)).reduce((n, [w]) => n + (CJK.test(w) ? 1 : 2), 0);
 
 /**
- * The sentences of a page worth covering. Titles, page numbers, single words and formulas stay
- * readable: they are the cues, and nobody recites them.
+ * The sentences of a page that can be asked about. Titles, page numbers, single words and formulas
+ * are left out: they are the cues.
  */
-export function linesToRecite(text: PageText, pageHeight: number): Line[] {
+export function linesToLearn(text: PageText, pageHeight: number): Line[] {
   const heights = text.glyphs.filter((g) => LETTER.test(g.c)).map((g) => g.h).sort((a, b) => a - b);
   const usual = heights[Math.floor(heights.length / 2)] ?? 0;
   return text.spans.flatMap((span) => {
@@ -156,40 +156,4 @@ export function heard(lines: string[], said: string): boolean[] {
     const { got, missed, added, swapped } = bestMatch(weighed, spoken);
     return got / total >= PASS && !swapped && !missed.some((x) => x.sign) && !added.some((x) => x.sign);
   });
-}
-
-const bare = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-
-/** Where in what was said the verdict's words end, or -1 when the learner never said them. */
-export function endOfWords(said: string, words: string): number {
-  const wanted = bare(words);
-  if (wanted.length < 2) return -1;
-  const at = bare(said).indexOf(wanted);
-  return at < 0 ? -1 : at + wanted.length;
-}
-export const lengthSaid = (said: string) => bare(said).length;
-
-/** The first `count` characters of a line, or whole words where it is not Chinese. */
-export function hintSpan(text: PageText, { span }: Line, count: number): Span {
-  const { glyphs } = text;
-  let from = span.from;
-  while (from < span.to && !LETTER.test(glyphs[from].c)) from++;
-  let to = from;
-  for (let k = 0; k < count && to < span.to; k++) {
-    while (to < span.to && !LETTER.test(glyphs[to].c)) to++;
-    if (to < span.to && CJK.test(glyphs[to].c)) to++;
-    else while (to < span.to && LETTER.test(glyphs[to].c) && !CJK.test(glyphs[to].c)) to++;
-  }
-  return { from: span.from, to };
-}
-
-/** What to paint over a line after its first characters were given away. */
-export function coverBoxes(text: PageText, line: Line, shown: number) {
-  const from = shown ? hintSpan(text, line, shown).to : line.span.from;
-  return spanBoxes(text.glyphs, { from, to: line.span.to }).map((b) => ({
-    x: b.x - b.h * 0.06,
-    y: b.y - b.h * 0.12,
-    w: b.w + b.h * 0.12,
-    h: b.h * 1.24,
-  }));
 }

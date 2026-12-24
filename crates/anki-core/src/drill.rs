@@ -1,0 +1,298 @@
+//! Practice on a lecture page in three weights: name the hidden words, finish the sentence,
+//! or explain it with only the question left. The AI picks what to hide; this file checks its picks.
+
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use crate::kimi::{call_kimi_quick, extract_json_value};
+use crate::lecture::{numbers, one_line};
+use crate::models::{AppSettingsInternal, CoreError, CoreResult};
+use crate::workspace::Workspace;
+
+const MAX_POINTS: usize = 8;
+const MAX_QUESTIONS: usize = 5;
+const WORD_CHARS: usize = 24;
+const ASK_CHARS: usize = 60;
+const ANSWER_CHARS: usize = 160;
+const SAID_CHARS: usize = 1500;
+/// Raise it when the instructions change, so that saved plans are made again.
+const PLAN_VERSION: u32 = 1;
+
+/// One sentence worth remembering, with what each weight hides in it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DrillPoint {
+    pub line: usize,
+    #[serde(default)]
+    pub words: Vec<String>,
+    /// The opening that stays readable while the rest of the sentence is hidden; empty when it has none.
+    #[serde(default)]
+    pub keep: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DrillQuestion {
+    pub ask: String,
+    pub answer: String,
+    pub lines: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DrillPlan {
+    #[serde(default)]
+    pub points: Vec<DrillPoint>,
+    #[serde(default)]
+    pub questions: Vec<DrillQuestion>,
+}
+
+/// What the learner was looking at, and what was hidden from them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrillTask {
+    /// The sentence with the hidden part as ____, or the question.
+    pub shown: String,
+    pub hidden: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DrillVerdict {
+    pub right: bool,
+    /// What is missing or wrong, in a few words.
+    #[serde(default)]
+    pub why: String,
+}
+
+fn bare(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+fn size(s: &str) -> usize {
+    s.chars().filter(|c| c.is_alphanumeric()).count()
+}
+
+/// The piece as it stands in the line, or nothing when the AI changed even one character.
+fn piece(line: &str, wanted: &str) -> Option<String> {
+    let wanted = one_line(wanted);
+    let wanted = wanted.trim_matches(|c: char| !c.is_alphanumeric() && !"%％)）]】”\"".contains(c));
+    (!wanted.is_empty() && line.contains(wanted)).then(|| wanted.to_string())
+}
+
+/// Words after which the rest of a sentence is still a whole thing to say.
+const LEADS: [&str; 12] = ["是", "指", "为", "叫", "叫做", "称为", "衡量", "包括", "说明", "表明", "is", "are"];
+
+/// The part of the line that stays readable. The AI tends to keep all but the last word, which
+/// asks nothing more than filling in that word, so it is cut back to the last comma.
+fn opening(line: &str, wanted: &str, longest_word: usize) -> String {
+    let quotes = |c: char| match c {
+        '“' | '”' | '„' | '‟' => '"',
+        '‘' | '’' => '\'',
+        c => c,
+    };
+    let wanted = one_line(wanted);
+    let n = wanted.chars().count();
+    if !line.chars().map(quotes).take(n).eq(wanted.chars().map(quotes)) {
+        return String::new();
+    }
+    let mut keep: String = line.chars().take(n).collect();
+    let ends = |s: &str| s.trim_end().ends_with(['，', ',', '；', ';', '：', ':', '、']);
+    let leads = LEADS.iter().any(|w| keep.trim_end().ends_with(w));
+    if !ends(&keep) && !leads {
+        if let Some((at, c)) = keep.char_indices().rev().find(|(_, c)| "，,；;：:".contains(*c)) {
+            if size(&keep[..at]) >= 3 {
+                keep.truncate(at + c.len_utf8());
+            }
+        }
+    }
+    let rest = size(line) - size(&keep);
+    if size(&keep) >= 3 && rest > longest_word.max(2) { keep } else { String::new() }
+}
+
+/// Drop everything the page cannot back, and everything that leaves nothing to go by.
+fn check_plan(plan: DrillPlan, lines: &[String], page: &str) -> DrillPlan {
+    let mut points: Vec<DrillPoint> = Vec::new();
+    for p in plan.points {
+        let Some(line) = lines.get(p.line).map(|l| one_line(l)) else { continue };
+        if points.iter().any(|q| q.line == p.line) {
+            continue;
+        }
+        let mut words: Vec<String> = Vec::new();
+        for w in p.words.iter().filter_map(|w| piece(&line, w)) {
+            let fits = w.chars().count() <= WORD_CHARS && size(&w) * 2 <= size(&line);
+            if fits && !words.iter().any(|o| o.contains(&w) || w.contains(o.as_str())) {
+                words.push(w);
+            }
+        }
+        words.truncate(2);
+        let keep = opening(&line, &p.keep, words.iter().map(|w| size(w)).max().unwrap_or(0));
+        if !words.is_empty() || !keep.is_empty() {
+            points.push(DrillPoint { line: p.line, words, keep });
+        }
+        if points.len() == MAX_POINTS {
+            break;
+        }
+    }
+    points.sort_by_key(|p| p.line);
+
+    let known = numbers(page);
+    let questions = plan
+        .questions
+        .into_iter()
+        .map(|q| DrillQuestion {
+            ask: one_line(&q.ask),
+            answer: one_line(&q.answer),
+            lines: q.lines.into_iter().filter(|l| *l < lines.len()).collect(),
+        })
+        .filter(|q| {
+            let (ask, answer) = (bare(&q.ask), bare(&q.answer));
+            !ask.is_empty()
+                && !answer.is_empty()
+                && !q.lines.is_empty()
+                && q.ask.chars().count() <= ASK_CHARS
+                && q.answer.chars().count() <= ANSWER_CHARS
+                && !(size(&q.answer) >= 3 && ask.contains(&answer))
+                && numbers(&q.answer).iter().all(|n| known.contains(n))
+        })
+        .take(MAX_QUESTIONS)
+        .collect();
+    DrillPlan { points, questions }
+}
+
+async fn make_plan(
+    settings: &AppSettingsInternal,
+    lines: &[String],
+    others: &[String],
+) -> CoreResult<DrillPlan> {
+    let system = include_str!("../prompts/drill-plan.txt");
+    let numbered: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .map(|(line, text)| json!({ "line": line, "text": one_line(text) }))
+        .collect();
+    let user = json!({ "lines": numbered, "others": others }).to_string();
+    let reply = call_kimi_quick(
+        settings,
+        &[("system".into(), system.into()), ("user".into(), user)],
+        3000,
+    )
+    .await?;
+    let plan: DrillPlan = extract_json_value(&reply.content)
+        .and_then(|v| serde_json::from_value(v).ok())
+        .ok_or_else(|| CoreError::External("AI 没有按格式回答。".into()))?;
+    Ok(check_plan(plan, lines, &[lines, others].concat().join("\n")))
+}
+
+async fn judge(
+    settings: &AppSettingsInternal,
+    task: &DrillTask,
+    source: &str,
+    said: &str,
+) -> CoreResult<DrillVerdict> {
+    let system = include_str!("../prompts/drill-judge.txt");
+    let said: String = said.chars().take(SAID_CHARS).collect();
+    let user = json!({
+        "shown": task.shown, "hidden": task.hidden, "source": source, "said": said
+    })
+    .to_string();
+    let reply = call_kimi_quick(
+        settings,
+        &[("system".into(), system.into()), ("user".into(), user)],
+        400,
+    )
+    .await?;
+    extract_json_value(&reply.content)
+        .and_then(|v| serde_json::from_value(v).ok())
+        .map(|v: DrillVerdict| DrillVerdict { why: one_line(&v.why), ..v })
+        .ok_or_else(|| CoreError::External("AI 没有按格式回答。".into()))
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedPlan {
+    of: String,
+    plan: DrillPlan,
+}
+
+impl Workspace {
+    fn plan_path(&self, file: &str, page: u32) -> CoreResult<PathBuf> {
+        self.lecture_path(file)?;
+        Ok(self.root_dir.join("lectures").join(".drill").join(file).join(format!("{page}.json")))
+    }
+
+    /// What to hide and ask on this page. Made once, then kept beside the lecture.
+    pub async fn plan_drill(
+        &self,
+        file: &str,
+        page: u32,
+        lines: &[String],
+        others: &[String],
+    ) -> CoreResult<DrillPlan> {
+        let path = self.plan_path(file, page)?;
+        let of = format!("{:x}", Sha256::digest(format!("{PLAN_VERSION}\n{}", lines.join("\n"))));
+        let saved = fs::read(&path).ok().and_then(|b| serde_json::from_slice::<SavedPlan>(&b).ok());
+        if let Some(saved) = saved.filter(|s| s.of == of) {
+            return Ok(saved.plan);
+        }
+        let settings = self.get_internal_settings()?;
+        let plan = make_plan(&settings, lines, others).await?;
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(path, serde_json::to_vec(&SavedPlan { of, plan: plan.clone() })?)?;
+        Ok(plan)
+    }
+
+    pub async fn judge_drill(&self, task: &DrillTask, source: &str, said: &str) -> CoreResult<DrillVerdict> {
+        let settings = self.get_internal_settings()?;
+        judge(&settings, task, source, said).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(raw: &str) -> DrillPlan {
+        serde_json::from_str(raw).unwrap()
+    }
+
+    #[test]
+    fn the_second_half_is_more_than_its_last_word() {
+        let line = "需求定理表明，一种物品价格下降，将会使其需求量增加。";
+        assert_eq!(opening(line, "需求定理表明，一种物品价格下降，将会使其需求量", 2), "需求定理表明，一种物品价格下降，");
+        let line = "从心理学上看，网络成瘾是指持续性强迫从事网络活动";
+        assert_eq!(opening(line, "从心理学上看，网络成瘾是指", 5), "从心理学上看，网络成瘾是指");
+        assert_eq!(opening("对近在咫尺的人也用微信", "对", 4), "");
+        assert_eq!(opening("“强”是指 x 大于 y 的情况", "\"强\"是指", 1), "“强”是指".chars().take(5).collect::<String>());
+    }
+
+    #[test]
+    fn keeps_only_what_the_page_says() {
+        let lines = vec!["价格下降，将会使需求量增加。".to_string(), "弹性大于1，叫富有弹性。".to_string()];
+        let got = check_plan(
+            plan(
+                r#"{"points":[
+                {"line":1,"words":["富有弹性","弹性大于1，叫富有弹性"],"keep":"弹性大于1，"},
+                {"line":0,"words":["增加","减少"],"keep":"价格下降，将会使需求量"},
+                {"line":7,"words":["增加"]}],
+                "questions":[
+                {"ask":"价格降了，需求量会怎么变？","answer":"增加","lines":[0]},
+                {"ask":"弹性大于几叫富有弹性？","answer":"大于2","lines":[1]},
+                {"ask":"需求量增加吗？","answer":"需求量增加","lines":[0]}]}"#,
+            ),
+            &lines,
+            &lines.join("\n"),
+        );
+        assert_eq!(got.points.iter().map(|p| p.line).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(got.points[0].words, ["增加"]);
+        assert_eq!(got.points[0].keep, "价格下降，");
+        assert_eq!(got.points[1].words, ["富有弹性"]);
+        assert_eq!(got.points[1].keep, "弹性大于1，");
+        assert_eq!(got.questions.len(), 1);
+    }
+}
