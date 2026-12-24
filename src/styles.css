@@ -914,6 +914,10 @@ select:focus-visible {
   min-height: 0;
 }
 
+.review-wrap[hidden] {
+  display: none;
+}
+
 .progress-rail {
   height: 2px;
   background: var(--border);
@@ -3043,6 +3047,7 @@ button.mini-face {
 
 /* Make a card: one sentence, one swipe. The textarea never moves; the cover is drawn on top of it. */
 .page-wrap.make {
+  position: relative;
   max-width: 720px;
   padding-top: 96px;
 }
@@ -3147,6 +3152,30 @@ button.mini-face {
   margin-top: 14px;
   font-size: 15px;
   color: var(--fg-soft);
+}
+
+.make-back {
+  position: absolute;
+  top: 40px;
+}
+
+.make-deck {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  margin-top: 14px;
+  font-size: 14px;
+  color: var(--fg-soft);
+}
+
+.make-deck select {
+  max-width: 260px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  cursor: pointer;
 }
 
 .make-link {

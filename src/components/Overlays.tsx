@@ -86,28 +86,28 @@ export function SearchSpotlight({
 
 export function QuickCaptureSheet({
   open,
+  initialDeck,
   decks,
   onClose,
   onCreated,
   onToast,
 }: {
   open: boolean;
+  initialDeck: string;
   decks: DeckSummary[];
   onClose: () => void;
   onCreated: () => Promise<unknown>;
   onToast: (msg: string, isErr?: boolean) => void;
 }) {
-  const [deckId, setDeckId] = useState(decks[0]?.deckId || 'inbox');
+  const [deckId, setDeckId] = useState(initialDeck);
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
   const [hint, setHint] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (open && decks.length > 0 && !deckId) {
-      setDeckId(decks[0].deckId);
-    }
-  }, [open, decks, deckId]);
+    if (open) setDeckId(initialDeck);
+  }, [open, initialDeck]);
 
   if (!open) return null;
 
@@ -127,7 +127,7 @@ export function QuickCaptureSheet({
       setAnswer('');
       setHint('');
       await onCreated();
-      onToast(`已快记写入 ${target}.md`);
+      onToast(`已存进 ${decks.find((d) => d.deckId === target)?.deckName ?? target}`);
       onClose();
     } catch (err) {
       onToast(String(err), true);
@@ -178,10 +178,10 @@ export function QuickCaptureSheet({
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="快速记卡">
+      <div className="sheet-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="写一问一答">
         <div className="tutor-head">
-          <span>快速记一张卡（全局快捷键 ⌘⇧K · 支持 ⌘V 贴截图 / LaTeX / 音频）</span>
-          <button type="button" className="icon-btn" aria-label="关闭快记" onClick={onClose}>
+          <span>写一问一答（可以 ⌘V 贴截图，也能放音频和 LaTeX 公式）</span>
+          <button type="button" className="icon-btn" aria-label="关闭" onClick={onClose}>
             <X size={15} />
           </button>
         </div>

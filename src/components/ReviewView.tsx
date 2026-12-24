@@ -15,6 +15,8 @@ import type { CjkFontName } from './SettingsView.js';
 
 interface ReviewViewProps {
   cards: CardWithState[];
+  /** Out of sight while the user makes a card; keys are not for this page then. */
+  paused: boolean;
   passFailMode: boolean;
   cjkFont: CjkFontName;
   hasKimiKey: boolean;
@@ -43,6 +45,7 @@ function isVolatileStale(stampedAt?: string | null, volatile?: boolean): boolean
 
 export function ReviewView({
   cards: initialCards,
+  paused,
   passFailMode,
   cjkFont,
   hasKimiKey,
@@ -89,6 +92,11 @@ export function ReviewView({
     setCanUndo(false);
     shownAt.current = Date.now();
   }, [initialCards]);
+
+  // Time spent making a card is not time spent on this one.
+  useEffect(() => {
+    if (!paused) shownAt.current = Date.now();
+  }, [paused]);
 
   const current = queue[index] ?? null;
   const activeCardIdRef = useRef<string | null>(current?.id ?? null);
@@ -273,6 +281,7 @@ export function ReviewView({
 
   // Zero-lag keyboard review shortcuts
   useEffect(() => {
+    if (paused) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -317,7 +326,7 @@ export function ReviewView({
     const firstTry = done.size - forgotten;
     const next = sessionCount(sessionSize, dueLeft);
     return (
-      <div className="review-wrap">
+      <div className="review-wrap" hidden={paused}>
         <header className="surface-bar clean" data-tauri-drag-region />
         <div className="finish">
           <h1 className="today-title">这组刷完了</h1>
@@ -358,7 +367,7 @@ export function ReviewView({
       ];
 
   return (
-    <div className="review-wrap">
+    <div className="review-wrap" hidden={paused}>
       <header className="surface-bar clean" data-tauri-drag-region>
         <div className="crumbs">
           <button type="button" className="icon-btn" title="返回今日复习" aria-label="返回今日复习" onClick={onExit}>

@@ -1,9 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowLeft } from '../icons.js';
 import { ipc } from '../ipc.js';
 import { coverFromSelection, hasClue } from '../cover.js';
-import type { CardCritique, CoveredSentence } from '../types.js';
+import { groupDecks } from '../deckLabel.js';
+import type { CardCritique, CoveredSentence, DeckSummary } from '../types.js';
 
-const DECK = 'inbox';
+const DEFAULT_DECK = 'inbox';
+const DECK_KEY = 'aa:make-deck';
 const EXAMPLE = '利率上升时，已有债券的价格会下跌。';
 
 type Review =
@@ -23,12 +26,24 @@ interface Kept {
 
 interface MakeViewProps {
   hasKimiKey: boolean;
-  onOpenForm: () => void;
+  decks: DeckSummary[];
+  /** Set when a review is waiting where the user left it. */
+  onBackToReview?: () => void;
+  onOpenForm: (deckId: string) => void;
   onDataChanged: () => Promise<unknown>;
   onToast: (msg: string, isErr?: boolean) => void;
 }
 
-export function MakeView({ hasKimiKey, onOpenForm, onDataChanged, onToast }: MakeViewProps) {
+export function MakeView({
+  hasKimiKey,
+  decks,
+  onBackToReview,
+  onOpenForm,
+  onDataChanged,
+  onToast,
+}: MakeViewProps) {
+  const [picked, setPicked] = useState(() => localStorage.getItem(DECK_KEY) ?? DEFAULT_DECK);
+  const deckId = decks.some((d) => d.deckId === picked) ? picked : DEFAULT_DECK;
   const [text, setText] = useState('');
   const [cover, setCover] = useState<CoveredSentence | null>(null);
   const [asQuestion, setAsQuestion] = useState<{ question: string; answer: string } | null>(null);
@@ -46,8 +61,20 @@ export function MakeView({ hasKimiKey, onOpenForm, onDataChanged, onToast }: Mak
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight}px`;
+    const fit = () => {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    // A narrower window wraps the sentence onto more lines.
+    let width = el.clientWidth;
+    const watch = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fit();
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
   }, [text, asQuestion]);
 
   const askForRemark = async (s: CoveredSentence) => {
@@ -121,8 +148,8 @@ export function MakeView({ hasKimiKey, onOpenForm, onDataChanged, onToast }: Mak
     setSaving(true);
     try {
       const saved = asQuestion
-        ? await ipc.addCard({ deckId: DECK, ...asQuestion })
-        : await ipc.addCoveredSentence(DECK, cover);
+        ? await ipc.addCard({ deckId, ...asQuestion })
+        : await ipc.addCoveredSentence(deckId, cover);
       setKept((prev) => [
         asQuestion
           ? { id: saved.id, before: `${asQuestion.question} `, target: asQuestion.answer, after: '' }
@@ -196,6 +223,12 @@ export function MakeView({ hasKimiKey, onOpenForm, onDataChanged, onToast }: Mak
 
   return (
     <div className="page-wrap make">
+      {onBackToReview && (
+        <button type="button" className="btn btn-sm make-back" onClick={onBackToReview}>
+          <ArrowLeft size={14} />
+          回到刚才那张，接着复习
+        </button>
+      )}
       {asQuestion ? (
         <div className="make-sheet as-question">
           <p className="make-line">{asQuestion.question}</p>
@@ -255,11 +288,38 @@ export function MakeView({ hasKimiKey, onOpenForm, onDataChanged, onToast }: Mak
           </button>
         )}
         {!text && (
-          <button type="button" className="make-link" onClick={onOpenForm}>
-            要放图片或音频
+          <button type="button" className="make-link" onClick={() => onOpenForm(deckId)}>
+            写一问一答，可以放图片和音频
           </button>
         )}
       </div>
+
+      <label className="make-deck">
+        存进
+        <select
+          value={deckId}
+          onChange={(e) => {
+            setPicked(e.target.value);
+            localStorage.setItem(DECK_KEY, e.target.value);
+          }}
+        >
+          {!decks.some((d) => d.deckId === DEFAULT_DECK) && <option value={DEFAULT_DECK}>随手记的卡</option>}
+          {groupDecks(decks).map(({ group, decks: inside }) => {
+            const options = inside.map(({ deck, name }) => (
+              <option key={deck.deckId} value={deck.deckId}>
+                {deck.deckId === DEFAULT_DECK ? '随手记的卡' : name}
+              </option>
+            ));
+            return group ? (
+              <optgroup key={group} label={group}>
+                {options}
+              </optgroup>
+            ) : (
+              options
+            );
+          })}
+        </select>
+      </label>
 
       {cover && (
         <>

@@ -31,11 +31,20 @@ import {
 } from './components/SettingsView.js';
 import { QuickCaptureSheet, SearchSpotlight } from './components/Overlays.js';
 
+type ReviewRoute = {
+  kind: 'review';
+  cards: CardWithState[];
+  deckId?: string;
+  mode: 'due' | 'leeches';
+  back?: RouteState;
+};
+
 type RouteState =
   | { kind: 'home' }
-  | { kind: 'make' }
+  /** `paused` is the review the user stepped out of to make a card. */
+  | { kind: 'make'; paused?: ReviewRoute }
   | { kind: 'stats' }
-  | { kind: 'review'; cards: CardWithState[]; deckId?: string; mode: 'due' | 'leeches'; back?: RouteState }
+  | ReviewRoute
   | { kind: 'lecture' }
   | { kind: 'deck'; deckId: string; deckName: string }
   | { kind: 'ingest' }
@@ -49,6 +58,7 @@ export default function App() {
   const [toast, setToast] = useState<{ msg: string; isErr?: boolean } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureDeck, setCaptureDeck] = useState('inbox');
   const [refreshToken, setRefreshToken] = useState(0);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('aa:sidebar') === '1');
   // Reviewing starts with the rail folded so only the card is in sight.
@@ -75,7 +85,13 @@ export default function App() {
   }, [themeMode, accent, cjkFont]);
 
   const inReview = route.kind === 'review';
+  // Stays mounted while a card is being made, so the queue and the open card are still there afterwards.
+  const review = route.kind === 'review' ? route : route.kind === 'make' ? route.paused : undefined;
   const railCollapsed = inReview ? !reviewRailOpen : collapsed;
+
+  const openMake = useCallback(() => {
+    setRoute((r) => (r.kind === 'make' ? r : { kind: 'make', paused: r.kind === 'review' ? r : undefined }));
+  }, []);
 
   const toggleSidebar = () => {
     if (inReview) {
@@ -111,10 +127,10 @@ export default function App() {
     void refresh()
       .then((ov) => {
         // Nothing to review yet, so start with making the first card.
-        if (ov.totalCards === 0) setRoute({ kind: 'make' });
+        if (ov.totalCards === 0) openMake();
       })
       .catch((err) => showToast(String(err), true));
-  }, [refresh, showToast]);
+  }, [refresh, showToast, openMake]);
 
   useEffect(() => {
     let unlistenDecks: (() => void) | undefined;
@@ -127,7 +143,7 @@ export default function App() {
     });
 
     void listen('quick-capture', () => {
-      setRoute({ kind: 'make' });
+      openMake();
     }).then((fn) => {
       unlistenCapture = fn;
     });
@@ -136,7 +152,7 @@ export default function App() {
       unlistenDecks?.();
       unlistenCapture?.();
     };
-  }, [refresh]);
+  }, [refresh, openMake]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -145,7 +161,7 @@ export default function App() {
         setSearchOpen((v) => !v);
       } else if ((e.metaKey || e.ctrlKey) && (e.key === 'n' || e.key === 'N')) {
         e.preventDefault();
-        setRoute({ kind: 'make' });
+        openMake();
       } else if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
         e.preventDefault();
         toggleSidebar();
@@ -156,7 +172,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inReview]);
+  }, [inReview, openMake]);
 
   const changeSessionSize = (size: SessionSize) => {
     setSessionSize(size);
@@ -253,7 +269,7 @@ export default function App() {
               type="button"
               className={`rail-row${route.kind === 'make' ? ' active' : ''}`}
               title="做一张卡 (⌘N / ⌘⇧K)"
-              onClick={() => setRoute({ kind: 'make' })}
+              onClick={openMake}
             >
               <Plus size={16} />
               <span className="rail-row-label hide-collapsed">做一张卡</span>
@@ -367,31 +383,34 @@ export default function App() {
           </div>
         )}
 
-        {route.kind === 'review' ? (
+        {review && (
           <ReviewView
-            cards={route.cards}
+            paused={!inReview}
+            cards={review.cards}
             passFailMode={passFailMode}
             cjkFont={cjkFont}
             hasKimiKey={overview.hasKimiKey}
             dueLeft={
-              route.mode === 'leeches'
+              review.mode === 'leeches'
                 ? 0
-                : route.deckId
-                  ? (overview.decks.find((d) => d.deckId === route.deckId)?.due ?? 0)
+                : review.deckId
+                  ? (overview.decks.find((d) => d.deckId === review.deckId)?.due ?? 0)
                   : overview.totalDue
             }
             sessionSize={sessionSize}
-            onContinue={() => void startReview(route.deckId, route.mode, undefined, route.back)}
+            onContinue={() => void startReview(review.deckId, review.mode, undefined, review.back)}
             onExit={() => {
               void refresh();
-              setRoute(route.back ?? { kind: 'home' });
+              setRoute(review.back ?? { kind: 'home' });
             }}
             onToggleCjkFont={toggleCjkFont}
             onGoSettings={() => setRoute({ kind: 'settings' })}
             onDataChanged={refresh}
             onToast={showToast}
           />
-        ) : route.kind === 'lecture' ? (
+        )}
+
+        {inReview ? null : route.kind === 'lecture' ? (
           <LectureView
             hasKimiKey={overview.hasKimiKey}
             onReview={(deckId) => void startReview(deckId, 'due', null, route)}
@@ -412,7 +431,7 @@ export default function App() {
                   setRoute({ kind: 'deck', deckId, deckName: found?.deckName ?? deckId });
                 }}
                 onImportAnki={() => handleImportAnki()}
-                onOpenQuickCapture={() => setRoute({ kind: 'make' })}
+                onOpenQuickCapture={openMake}
                 onCreateDeck={handleCreateDeck}
                 onOpenDecksFolder={() => void ipc.openDecksFolder()}
               />
@@ -421,7 +440,12 @@ export default function App() {
             {route.kind === 'make' && (
               <MakeView
                 hasKimiKey={overview.hasKimiKey}
-                onOpenForm={() => setCaptureOpen(true)}
+                decks={overview.decks}
+                onBackToReview={route.paused && (() => setRoute(route.paused!))}
+                onOpenForm={(deckId) => {
+                  setCaptureDeck(deckId);
+                  setCaptureOpen(true);
+                }}
                 onDataChanged={refresh}
                 onToast={showToast}
               />
@@ -503,7 +527,7 @@ export default function App() {
           <Inbox size={18} />
           <span>收口</span>
         </button>
-        <button type="button" className="mobile-tab" onClick={() => setRoute({ kind: 'make' })}>
+        <button type="button" className="mobile-tab" onClick={openMake}>
           <Plus size={18} />
           <span>做卡</span>
         </button>
@@ -525,9 +549,10 @@ export default function App() {
 
       <QuickCaptureSheet
         open={captureOpen}
+        initialDeck={captureDeck}
         decks={overview.decks}
         onClose={() => setCaptureOpen(false)}
-        onCreated={refresh}
+        onCreated={async () => void (await refresh())}
         onToast={showToast}
       />
 
