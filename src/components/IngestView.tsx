@@ -13,7 +13,6 @@ import { OcclusionModal } from './OcclusionModal.js';
 interface IngestViewProps {
   decks: DeckSummary[];
   hasKimiKey: boolean;
-  onGoSettings: () => void;
   onDataChanged: () => Promise<unknown>;
   onToast: (msg: string, isErr?: boolean) => void;
 }
@@ -21,7 +20,6 @@ interface IngestViewProps {
 export function IngestView({
   decks,
   hasKimiKey,
-  onGoSettings,
   onDataChanged,
   onToast,
 }: IngestViewProps) {
@@ -190,9 +188,9 @@ export function IngestView({
     <div className="page-wrap">
       <header className="page-head">
         <div>
-          <h1 className="page-title">资料收口与审卡</h1>
+          <h1 className="page-title">{hasKimiKey ? '资料收口与审卡' : '图片与草稿'}</h1>
           <p className="page-sub">
-            选 PDF、粘贴文章或做截图遮挡。制卡 Agent 先查已有卡库、硬检拆单点再交给你逐张拍板。
+            {hasKimiKey ? '从 PDF 或文字生成草稿，确认后再加入复习。' : '选一张图，盖住想记的部分。也可以继续整理已有草稿。'}
           </p>
         </div>
         <button type="button" className="btn" onClick={() => setOcclusionOpen(true)}>
@@ -201,16 +199,7 @@ export function IngestView({
         </button>
       </header>
 
-      {!hasKimiKey && (
-        <div className="notice">
-          还没填 Kimi Code 密钥。填入后即可运行 PDF 与文字的 Agent 自动提炼质检。
-          <button type="button" className="btn btn-sm" style={{ marginLeft: 10 }} onClick={onGoSettings}>
-            去设置填写
-          </button>
-        </div>
-      )}
-
-      <div className="panel">
+      {hasKimiKey && <div className="panel">
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 110px', gap: 12 }}>
           <div className="field">
             <label>目标卡组（.md 文件名）</label>
@@ -454,7 +443,7 @@ export function IngestView({
             )}
           </div>
         )}
-      </div>
+      </div>}
 
       <div className="section-bar">
         <span>待审草稿箱（{drafts.length}）</span>
@@ -463,7 +452,7 @@ export function IngestView({
       {drafts.length === 0 ? (
         <div className="panel empty-box">
           <h3>草稿箱是空的</h3>
-          <p>选一份 PDF、贴一段文章，或点右上角做一张截图遮挡卡。</p>
+          <p>{hasKimiKey ? '可以从 PDF 或文字生成草稿。' : '用图片做好的卡会直接加入卡组。'}</p>
         </div>
       ) : (
         <div className="card-stack">

@@ -19,6 +19,7 @@ interface ReviewViewProps {
   paused: boolean;
   passFailMode: boolean;
   cjkFont: CjkFontName;
+  returnLabel: string;
   hasKimiKey: boolean;
   dueLeft: number;
   sessionSize: SessionSize;
@@ -48,6 +49,7 @@ export function ReviewView({
   paused,
   passFailMode,
   cjkFont,
+  returnLabel,
   hasKimiKey,
   dueLeft,
   sessionSize,
@@ -303,7 +305,7 @@ export function ReviewView({
       } else if (revealed && !passFailMode && e.key === '4') {
         e.preventDefault();
         void handleGrade('easy');
-      } else if (revealed && (e.key === 't' || e.key === 'T')) {
+      } else if (hasKimiKey && revealed && (e.key === 't' || e.key === 'T')) {
         e.preventDefault();
         setTutorOpen((o) => !o);
       } else if ((e.key === 'z' || e.key === 'Z') && canUndo) {
@@ -337,7 +339,7 @@ export function ReviewView({
           </p>
           <div className="btn-row today-actions">
             <button type="button" className="squish-btn today-start" autoFocus onClick={onExit}>
-              先到这里
+              {returnLabel}
             </button>
             {next > 0 && (
               <button type="button" className="btn btn-ghost" onClick={onContinue}>
@@ -356,11 +358,11 @@ export function ReviewView({
   const stampedAt = current.meta?.stampedAt;
   const grades: { rating: ReviewRating; label: string; interval: string; tone: string }[] = passFailMode
     ? [
-        { rating: 'again', label: '没记住', interval: current.intervalPreview.again, tone: ' again' },
+        { rating: 'again', label: '没记住', interval: index + 1 < queue.length ? '本轮再练' : '马上再练', tone: ' again' },
         { rating: 'good', label: '记住了', interval: current.intervalPreview.good, tone: ' good' },
       ]
     : [
-        { rating: 'again', label: '没记住', interval: current.intervalPreview.again, tone: ' again' },
+        { rating: 'again', label: '没记住', interval: index + 1 < queue.length ? '本轮再练' : '马上再练', tone: ' again' },
         { rating: 'hard', label: '吃力', interval: current.intervalPreview.hard, tone: '' },
         { rating: 'good', label: '记住了', interval: current.intervalPreview.good, tone: ' good' },
         { rating: 'easy', label: '轻松', interval: current.intervalPreview.easy, tone: '' },
@@ -370,7 +372,7 @@ export function ReviewView({
     <div className="review-wrap" hidden={paused}>
       <header className="surface-bar clean" data-tauri-drag-region>
         <div className="crumbs">
-          <button type="button" className="icon-btn" title="返回今日复习" aria-label="返回今日复习" onClick={onExit}>
+          <button type="button" className="icon-btn" title={returnLabel} aria-label={returnLabel} onClick={onExit}>
             <ArrowLeft size={16} />
           </button>
           <span className="review-deck">{group ? `${group} / ${name}` : name}</span>
@@ -444,7 +446,7 @@ export function ReviewView({
                     </div>
                   )}
 
-                  {!tutorOpen && (
+                  {hasKimiKey && !tutorOpen && (
                     <button type="button" className="ask-line" onClick={() => setTutorOpen(true)}>
                       <MessageSquare size={16} />
                       没懂，聊一下 <span className="kbd">T</span>
@@ -454,7 +456,7 @@ export function ReviewView({
               )}
             </article>
 
-            {nudgeCard && !tutorOpen && (
+            {hasKimiKey && nudgeCard && !tutorOpen && (
               <div className="leech-nudge">
                 <span>上一张已经忘过 {nudgeCard.fsrs.lapses} 次，可能是卡片本身不好记。</span>
                 <button
@@ -490,11 +492,11 @@ export function ReviewView({
                   type="button"
                   className={`dock-btn grade${g.tone}`}
                   disabled={submitting}
-                  title={`${g.interval}后再复习`}
+                  title={g.rating === 'again' ? g.interval : `${g.interval}后再复习`}
                   onClick={() => handleGrade(g.rating)}
                 >
                   <span>{g.label}</span>
-                  <span className="btn-interval">{g.interval}后</span>
+                  <span className="btn-interval">{g.interval}{g.rating !== 'again' && '后'}</span>
                   <span className="kbd">{i + 1}</span>
                 </button>
               ))

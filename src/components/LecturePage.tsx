@@ -46,7 +46,6 @@ interface LecturePageProps {
   onBlank: (picked: Picked) => void;
   onAdjust: (key: string, picked: Picked) => void;
   onPicture: (page: number, region: Region, image: Blob, text: PageText | null) => void;
-  onVisible: (page: number) => void;
 }
 
 type Drag =
@@ -84,7 +83,6 @@ export const LecturePage = memo(function LecturePage({
   onBlank,
   onAdjust,
   onPicture,
-  onVisible,
 }: LecturePageProps) {
   const box = useRef<HTMLDivElement | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
@@ -103,17 +101,9 @@ export const LecturePage = memo(function LecturePage({
     if (!el) return;
     const root = el.closest('.lecture-scroll');
     const loading = new IntersectionObserver(([e]) => setNear(e.isIntersecting), { root, rootMargin: '900px 0px' });
-    const reading = new IntersectionObserver(([e]) => e.isIntersecting && onVisible(number), {
-      root,
-      rootMargin: '-15% 0px -84% 0px',
-    });
     loading.observe(el);
-    reading.observe(el);
-    return () => {
-      loading.disconnect();
-      reading.disconnect();
-    };
-  }, [number, onVisible]);
+    return () => loading.disconnect();
+  }, [number]);
 
   useEffect(() => {
     if (!near || page) return;

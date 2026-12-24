@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { confirm } from '@tauri-apps/plugin-dialog';
+import { PagePractice } from './PagePractice.js';
 import { FileUp, X } from '../icons.js';
 import { picturesUnder } from '../ink.js';
 import { ipc } from '../ipc.js';
@@ -16,7 +18,7 @@ import { normalizeMediaUrl } from './MarkdownText.js';
 
 interface LectureViewProps {
   hasKimiKey: boolean;
-  onReview: (deckId: string) => void;
+  onReview: (deckId: string, file: string) => void;
   onDataChanged: () => Promise<unknown>;
   onToast: (msg: string, isErr?: boolean) => void;
 }
@@ -80,6 +82,9 @@ const words = (() => {
 export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: LectureViewProps) {
   const [lectures, setLectures] = useState<Lecture[] | null>(null);
   const [file, setFile] = useState<string | null>(null);
+  const [selfTest, setSelfTest] = useState<{page: number; cards: CardWithState[]} | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [doc, setDoc] = useState<LectureDoc | null>(null);
   const [ratio, setRatio] = useState(1.4);
   const [items, setItems] = useState<Item[]>([]);
@@ -104,6 +109,11 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
 
   const open = useCallback((l: Lecture) => {
     localStorage.setItem(LAST, l.file);
+    if (l.file === fileNow.current) {
+      setAttempt((n) => n + 1);
+      return;
+    }
+    setDoc(null);
     setFile(l.file);
   }, []);
 
@@ -147,6 +157,11 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     let live = true;
     let opened: LectureDoc | null = null;
     setDoc(null);
+    placed.current = null;
+    setPage(1);
+    setFailed(false);
+    setUnfit(null);
+    setSelfTest(null);
     setItems([]);
     setActive(null);
     setPractice(null);
@@ -162,14 +177,14 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
         setItems(cards.filter((c) => c.meta?.lecture === lecture.file).map(toItem).reverse());
         setDoc(opened);
       } catch (err) {
-        if (live) onToast(`打不开这份讲义：${String(err)}`, true);
+        if (live) setFailed(true);
       }
     })();
     return () => {
       live = false;
       opened?.close();
     };
-  }, [lecture?.file, onToast]);
+  }, [lecture?.file, attempt]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -185,20 +200,34 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
 
   const placed = useRef<string | null>(null);
   useEffect(() => {
-    if (!doc || !width || !file || placed.current === file) return;
-    placed.current = file;
+    const el = scroller.current;
+    if (!el || !doc || !width || !file) return;
     const last = Number(localStorage.getItem(pageKey(file)));
-    if (last > 1) goTo(last, 'instant');
-  }, [doc, width, file, goTo]);
-
-  const seen = useCallback(
-    (n: number) => {
+    const initial = last > 1 && last <= doc.pageCount ? last : 1;
+    placed.current = file;
+    goTo(initial, 'instant');
+    let current = 0;
+    // Read the page at the top of the viewport, independent of observer callback order.
+    const track = () => {
+      if (placed.current !== file || fileNow.current !== file) return;
+      const edge = el.getBoundingClientRect().top + Math.min(60, el.clientHeight * 0.15);
+      let low = 0, high = el.children.length - 1;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (el.children[mid].getBoundingClientRect().bottom < edge) low = mid + 1;
+        else high = mid;
+      }
+      const n = Number(el.children[low]?.getAttribute('data-page'));
+      if (!n || current === n) return;
+      current = n;
       setPage(n);
       lookingAt(n);
-      if (file && placed.current === file) localStorage.setItem(pageKey(file), String(n));
-    },
-    [file]
-  );
+      localStorage.setItem(pageKey(file), String(n));
+    };
+    track();
+    el.addEventListener('scroll', track);
+    return () => el.removeEventListener('scroll', track);
+  }, [doc, width, file, goTo]);
 
   const patch = (key: string, next: Partial<Item>) =>
     setItems((all) => all.map((i) => (i.key === key ? { ...i, ...next } : i)));
@@ -213,6 +242,10 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
   });
 
   const settle = async (key: string, card: CardWithState, extra: Partial<Item> = {}) => {
+    if (fileNow.current !== file) {
+      await onDataChanged();
+      return;
+    }
     if (!itemsNow.current.some((i) => i.key === key)) {
       await ipc.deleteCard(card.id);
       return;
@@ -233,12 +266,23 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     }
   };
 
+  const saving = useRef(new Set<string>());
   const hide = async (item: Item, blank: string, nth = 0) => {
+    if (saving.current.has(item.key)) return;
+    if (itemsNow.current.some((i) => i.key !== item.key && i.page === item.page && i.quote === item.quote && i.blank === blank && (i.nth ?? 0) === nth)) {
+      void drop(item);
+      return onToast('这处已经做成卡了。');
+    }
+    saving.current.add(item.key);
+    patch(item.key, { state: 'asking', blank, nth });
     try {
       const card = await ipc.addLectureCard(markOf({ ...item, blank, nth }));
       await settle(item.key, card, { blank, nth });
     } catch (err) {
+      patch(item.key, { state: 'choose', blank: undefined });
       onToast(String(err), true);
+    } finally {
+      saving.current.delete(item.key);
     }
   };
 
@@ -268,7 +312,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     if (!same) {
       const item = add(from, hasKimiKey ? 'asking' : 'choose');
       void ask(item);
-    } else if (same.card?.fsrs.reps) setActive(same.key);
+    } else if (same.card) setActive(same.key);
     else void drop(same);
   };
 
@@ -335,7 +379,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
   };
 
   const startPractice = async () => {
-    if (!hasKimiKey) return onToast('考什么由 AI 来挑，先到设置里填好 Kimi 的密钥。', true);
+    if (!hasKimiKey) return;
     const [from, n] = [file!, page];
     setPlanning(true);
     setUnfit(null);
@@ -407,6 +451,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     return map;
   }, [items]);
 
+  const pageCards = (byPage.get(page) ?? []).flatMap((i) => i.card ? [i.card] : []);
   const due = items.filter((i) => i.card?.isDue).length;
   const pick = () => void bringIn(ipc.pickLecture);
 
@@ -433,7 +478,12 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
             <option key={l.file} value={l.file}>{l.title}</option>
           ))}
         </select>
-        {doc && (
+        {doc && !practice && pageCards.length > 0 && (
+          <button type="button" className="recite-btn" onClick={() => setSelfTest({ page, cards: pageCards })}>
+            自测本页 {pageCards.length} 张
+          </button>
+        )}
+        {doc && hasKimiKey && (
           <button
             type="button"
             className="recite-btn"
@@ -451,11 +501,13 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
               aria-label="跳到第几页"
               inputMode="numeric"
               defaultValue={page}
+              onBlur={(e) => { e.currentTarget.value = String(page); }}
               onFocus={(e) => e.target.select()}
               onKeyDown={(e) => {
                 if (e.key !== 'Enter') return;
                 const n = Math.round(Number(e.currentTarget.value));
                 if (n >= 1 && n <= doc.pageCount) goTo(n, 'instant');
+                else onToast(`请输入 1 到 ${doc.pageCount} 之间的页码。`, true);
                 e.currentTarget.blur();
               }}
             />
@@ -468,7 +520,14 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
       </div>
 
       <div className={`lecture-scroll${practice ? ' alone' : ''}`} ref={scroller}>
-        {!doc && <p className="lecture-wait"><span className="text-shimmer">正在打开讲义…</span></p>}
+        {failed && <div className="lecture-wait" role="alert">
+          <p>打不开这份讲义。请检查文件是否完整，或先解除密码保护。</p>
+          <div className="btn-row">
+            <button className="btn" onClick={() => setAttempt((n) => n + 1)}>重试</button>
+            <button className="btn" onClick={pick}>换一份讲义</button>
+          </div>
+        </div>}
+        {!failed && !doc && <p className="lecture-wait"><span className="text-shimmer">正在打开讲义…</span></p>}
         {doc && width > 0 &&
           Array.from({ length: doc.pageCount }, (_, i) => (
             <LecturePage
@@ -484,11 +543,11 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
               onBlank={onBlank}
               onAdjust={onAdjust}
               onPicture={onPicture}
-              onVisible={seen}
             />
           ))}
       </div>
 
+      {selfTest && <PagePractice {...selfTest} onClose={() => setSelfTest(null)} />}
       <section className="tray" aria-label="做好的卡" aria-live="polite">
         {practice ? (
           <Drill
@@ -503,7 +562,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
         ) : (
         <>
         {items.length === 0 && doc && !round && unfit?.page !== page && (
-          <p className="tray-empty">点一句，这里就多一张卡。<br />划几个字，就把那几个字挖空。<br />在图上拖个框，就把图剪下来。</p>
+          <p className="tray-empty">{hasKimiKey ? '点一句，自动出题。' : '点一句，再选要背的词。'}<br />也可以直接划字挖空，或框选图片。<br />做好卡片，就能自测这一页。</p>
         )}
         {unfit?.page === page && (
           <p className="tray-unfit" role="status">
@@ -513,8 +572,8 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
         )}
         {round && <RoundEnd round={round} onAgain={(w) => begin(round.practice, w)} />}
         {due > 0 && (
-          <button type="button" className={round ? 'recite-btn tray-due' : 'squish-btn tray-start'} onClick={() => onReview(lecture!.title)}>
-            复习这 {due} 张
+          <button type="button" className={round ? 'recite-btn tray-due' : 'squish-btn tray-start'} onClick={() => onReview(lecture!.title, lecture!.file)}>
+            复习本讲义 · {due} 张
           </button>
         )}
         <div className="tray-list">
@@ -530,7 +589,12 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
               }}
               onHide={(word, at) => void hide(i, word, timesBefore(i.quote, word, at))}
               onCover={(rect) => void cover(i, rect)}
-              onDrop={() => void drop(i)}
+              onDrop={async () => {
+                if (i.card && !(await confirm('删除这张卡？讲义原文会保留。', {
+                  title: '删除卡片', kind: 'warning', okLabel: '删除', cancelLabel: '取消',
+                }))) return;
+                await drop(i);
+              }}
             />
           ))}
         </div>
@@ -590,7 +654,7 @@ function TrayCard({ item, back, onFlip, onHide, onCover, onDrop }: TrayCardProps
   const { card, state, image } = item;
   const io = card?.meta?.io;
   let body;
-  if (state === 'asking') body = <div className="mini-face"><small>{item.quote}</small><span className="text-shimmer">正在出题…</span></div>;
+  if (state === 'asking') body = <div className="mini-face"><small>{item.quote}</small><span className="text-shimmer">正在制卡…</span></div>;
   else if (image && state === 'choose') body = <PictureCover image={image} onCover={onCover} />;
   else if (state === 'choose')
     body = (

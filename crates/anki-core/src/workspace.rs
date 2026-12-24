@@ -92,6 +92,10 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn open(root_dir: impl AsRef<Path>) -> CoreResult<Self> {
+        Self::open_with_examples(root_dir, true)
+    }
+
+    pub fn open_with_examples(root_dir: impl AsRef<Path>, examples: bool) -> CoreResult<Self> {
         let root = root_dir.as_ref().to_path_buf();
         let decks_dir = root.join("decks");
         let data_dir = root.join("data");
@@ -113,7 +117,9 @@ impl Workspace {
             write_lock: Mutex::new(()),
             sync_lock: tokio::sync::Mutex::new(()),
         };
-        ws.ensure_starter_deck()?;
+        if examples {
+            ws.ensure_starter_deck()?;
+        }
         // Stamp missing IDs once at startup and index FTS5
         ws.sync_and_index(true)?;
         Ok(ws)

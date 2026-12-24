@@ -839,7 +839,7 @@ pub fn run() {
         })
         .setup(|app| {
             let root = resolve_workspace_root(app.handle());
-            let ws = Arc::new(Workspace::open(&root).expect("failed to open Agent Anki workspace"));
+            let ws = Arc::new(Workspace::open_with_examples(&root, false).expect("failed to open Agent Anki workspace"));
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             let bridge = Arc::new(AnkiConnectManager::new());
 

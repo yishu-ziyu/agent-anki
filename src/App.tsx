@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { listen } from '@tauri-apps/api/event';
 import {
   AlertCircle,
@@ -124,13 +125,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void refresh()
-      .then((ov) => {
-        // Nothing to review yet, so start with making the first card.
-        if (ov.totalCards === 0) openMake();
-      })
-      .catch((err) => showToast(String(err), true));
-  }, [refresh, showToast, openMake]);
+    void refresh().catch((err) => showToast(String(err), true));
+  }, [refresh, showToast]);
 
   useEffect(() => {
     let unlistenDecks: (() => void) | undefined;
@@ -179,14 +175,34 @@ export default function App() {
     saveSessionSize(size);
   };
 
+  const openLecture = useCallback(async (path?: string) => {
+    try {
+      const lecture = await (path ? ipc.importLecture(path) : ipc.pickLecture());
+      if (!lecture) return;
+      localStorage.setItem('aa:lecture', lecture.file);
+      setRoute({ kind: 'lecture' });
+    } catch (err) {
+      showToast(String(err), true);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    if (route.kind !== 'home' || overview?.totalCards !== 0) return;
+    const stop = getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === 'drop' && payload.paths[0]) void openLecture(payload.paths[0]);
+    });
+    return () => void stop.then((off) => off());
+  }, [route.kind, overview?.totalCards, openLecture]);
+
   const startReview = async (
     deckId?: string,
     mode: 'due' | 'leeches' = 'due',
     size: SessionSize = mode === 'due' ? sessionSize : null,
-    back?: RouteState
+    back?: RouteState,
+    file?: string
   ) => {
     try {
-      const found = await ipc.getCards(deckId, mode);
+      const found = (await ipc.getCards(deckId, mode)).filter((c) => !file || c.meta?.lecture === file);
       const cards = found.slice(0, sessionCount(size, found.length));
       if (cards.length === 0) {
         showToast(mode === 'leeches' ? '目前没有顽固错卡' : '目前没有到期卡片');
@@ -320,11 +336,11 @@ export default function App() {
             <button
               type="button"
               className={`rail-row${route.kind === 'ingest' ? ' active' : ''}`}
-              title="收口审卡"
+              title={overview.hasKimiKey ? '收口审卡' : '图片与草稿'}
               onClick={() => setRoute({ kind: 'ingest' })}
             >
               <Inbox size={16} />
-              <span className="rail-row-label hide-collapsed">收口审卡</span>
+              <span className="rail-row-label hide-collapsed">{overview.hasKimiKey ? '收口审卡' : '图片与草稿'}</span>
               {overview.pendingDrafts > 0 && (
                 <span className="rail-count hide-collapsed">{overview.pendingDrafts}</span>
               )}
@@ -377,7 +393,7 @@ export default function App() {
             <span className="crumbs">
               {route.kind === 'stats' && '学习数据统计'}
               {route.kind === 'deck' && `${route.deckName} · ${route.deckId}.md`}
-              {route.kind === 'ingest' && '资料收口与审卡'}
+              {route.kind === 'ingest' && (overview.hasKimiKey ? '资料收口与审卡' : '图片与草稿')}
               {route.kind === 'settings' && '设置与外观'}
             </span>
           </div>
@@ -385,13 +401,14 @@ export default function App() {
 
         {review && (
           <ReviewView
+            returnLabel={review.back?.kind === 'lecture' ? '回到讲义' : '返回今日复习'}
             paused={!inReview}
             cards={review.cards}
             passFailMode={passFailMode}
             cjkFont={cjkFont}
             hasKimiKey={overview.hasKimiKey}
             dueLeft={
-              review.mode === 'leeches'
+              review.mode === 'leeches' || review.back?.kind === 'lecture'
                 ? 0
                 : review.deckId
                   ? (overview.decks.find((d) => d.deckId === review.deckId)?.due ?? 0)
@@ -413,7 +430,7 @@ export default function App() {
         {inReview ? null : route.kind === 'lecture' ? (
           <LectureView
             hasKimiKey={overview.hasKimiKey}
-            onReview={(deckId) => void startReview(deckId, 'due', null, route)}
+            onReview={(deckId, file) => void startReview(deckId, 'due', null, route, file)}
             onDataChanged={refresh}
             onToast={showToast}
           />
@@ -431,6 +448,7 @@ export default function App() {
                   setRoute({ kind: 'deck', deckId, deckName: found?.deckName ?? deckId });
                 }}
                 onImportAnki={() => handleImportAnki()}
+                onLecture={() => void openLecture()}
                 onOpenQuickCapture={openMake}
                 onCreateDeck={handleCreateDeck}
                 onOpenDecksFolder={() => void ipc.openDecksFolder()}
@@ -468,7 +486,6 @@ export default function App() {
               <IngestView
                 decks={overview.decks}
                 hasKimiKey={overview.hasKimiKey}
-                onGoSettings={() => setRoute({ kind: 'settings' })}
                 onDataChanged={refresh}
                 onToast={showToast}
               />
@@ -513,6 +530,14 @@ export default function App() {
         </button>
         <button
           type="button"
+          className={`mobile-tab${route.kind === 'lecture' ? ' active' : ''}`}
+          onClick={() => setRoute({ kind: 'lecture' })}
+        >
+          <BookOpen size={18} />
+          <span>讲义</span>
+        </button>
+        <button
+          type="button"
           className={`mobile-tab${route.kind === 'stats' ? ' active' : ''}`}
           onClick={() => setRoute({ kind: 'stats' })}
         >
@@ -525,7 +550,7 @@ export default function App() {
           onClick={() => setRoute({ kind: 'ingest' })}
         >
           <Inbox size={18} />
-          <span>收口</span>
+          <span>{overview.hasKimiKey ? '收口' : '图片'}</span>
         </button>
         <button type="button" className="mobile-tab" onClick={openMake}>
           <Plus size={18} />

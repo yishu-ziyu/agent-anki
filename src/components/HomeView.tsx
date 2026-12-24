@@ -12,6 +12,7 @@ interface HomeViewProps {
   onStartReview: (deckId?: string, mode?: 'due' | 'leeches') => void;
   onOpenDeck: (deckId: string) => void;
   onImportAnki: () => void;
+  onLecture: () => void;
   onOpenQuickCapture: () => void;
   onCreateDeck: (name: string) => Promise<void>;
   onOpenDecksFolder: () => void;
@@ -25,6 +26,7 @@ export function HomeView({
   onStartReview,
   onOpenDeck,
   onImportAnki,
+  onLecture,
   onOpenQuickCapture,
   onCreateDeck,
   onOpenDecksFolder,
@@ -52,10 +54,11 @@ export function HomeView({
 
       {isEmpty ? (
         <section className="today">
-          <h1 className="today-title">先放进第一批卡片</h1>
-          <p className="today-sub">可以把电脑里现有的 Anki 卡组搬过来，也可以随手记一张。</p>
+          <h1 className="today-title">从一份讲义开始</h1>
+          <p className="today-sub">拖入 PDF、PPT、Word 或照片，划出想记的内容，就能做成卡片。</p>
           <div className="btn-row today-actions">
-            <button type="button" className="squish-btn" disabled={importingAnki} onClick={onImportAnki}>
+            <button type="button" className="squish-btn" onClick={onLecture}>打开讲义</button>
+            <button type="button" className="btn" disabled={importingAnki} onClick={onImportAnki}>
               <Download size={15} />
               {importingAnki ? '正在导入…' : '导入本机 Anki'}
             </button>

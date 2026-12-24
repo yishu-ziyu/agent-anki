@@ -15,7 +15,8 @@ use crate::models::{
 use crate::scheduler::{apply_review, create_initial_schedule, replay_card_events};
 use crate::workspace::{find_desktop_root, IS_TRIAL};
 
-const KEYRING_SERVICE: &str = if IS_TRIAL { "com.agentanki.trial" } else { "com.agentanki.desktop" };
+const LOCAL_PREVIEW: bool = option_env!("AGENT_ANKI_LOCAL_PREVIEW").is_some();
+const KEYRING_SERVICE: &str = if LOCAL_PREVIEW { "com.agentanki.localstudy" } else if IS_TRIAL { "com.agentanki.trial" } else { "com.agentanki.desktop" };
 const KEYRING_USER: &str = "kimi_code_api_key";
 const KEYRING_SYNC_USER: &str = "sync_bearer_token";
 
@@ -1957,10 +1958,12 @@ impl StateDb {
 
     pub fn get_settings(&self) -> CoreResult<AppSettingsInternal> {
         let mut kv = self.get_kv()?;
-        if IS_TRIAL && !kv.contains_key("kimiApiKeyFallback") && keychain_get().is_none() {
+        if IS_TRIAL && !LOCAL_PREVIEW && !kv.contains_key("kimiApiKeyFallback") && keychain_get().is_none() {
             kv.extend(installed_ai_settings());
         }
-        let (api_key, key_storage) = if let Some(kc) = keychain_get() {
+        let (api_key, key_storage) = if LOCAL_PREVIEW {
+            (String::new(), "本地预览".to_string())
+        } else if let Some(kc) = keychain_get() {
             (kc, "系统钥匙串 (Keychain)".to_string())
         } else if let Some(db_key) = kv.get("kimiApiKeyFallback").filter(|s| !s.trim().is_empty()) {
             (db_key.clone(), "本机数据库".to_string())

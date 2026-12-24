@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "check:lecture": "node scripts/check-lecture-text.mjs",
+    "check:practice": "node scripts/check-page-practice.mjs",
+    "preview:local": "AGENT_ANKI_TRIAL=1 AGENT_ANKI_LOCAL_PREVIEW=1 tauri build --debug --bundles app --config src-tauri/tauri.localstudy.json",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",

@@ -269,7 +269,7 @@ export function SettingsView({
         <div>
           <h1 className="page-title">设置与外观</h1>
           <p className="page-sub">
-            管理外观色阶、Kimi Code 套餐密钥、复习手感与本机 Anki 导入路径。
+            管理外观、复习方式和本机 Anki 导入路径。
           </p>
         </div>
       </header>
@@ -347,7 +347,7 @@ export function SettingsView({
         </div>
       </section>
 
-      <section className="panel">
+      {loaded && loaded.keyStorage !== '本地预览' && <section className="panel">
         <div className="section-bar" style={{ fontSize: 14, color: 'var(--fg)', marginBottom: 14 }}>
           <span>Kimi Code 套餐接入</span>
           <span className="pill">
@@ -422,7 +422,7 @@ export function SettingsView({
             {saving ? '正在保存…' : '保存设置'}
           </button>
         </div>
-      </section>
+      </section>}
 
       <section className="panel">
         <div className="section-bar" style={{ fontSize: 14, color: 'var(--fg)', marginBottom: 14 }}>
@@ -562,7 +562,7 @@ export function SettingsView({
         <p className="field-help" style={{ margin: '0 0 12px' }}>
           本机设备号: <code>{loaded?.deviceId || '...'}</code>
           {loaded?.lastSyncAt ? ` · 上次同步: ${new Date(loaded.lastSyncAt).toLocaleString()}` : ''}
-          · Kimi API Key 仅留单机,绝不上传云端。
+          {loaded?.hasKimiKey && ' · Kimi 密钥不随卡片同步。'}
         </p>
 
         {syncResult && (

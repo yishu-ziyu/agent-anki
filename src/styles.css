@@ -2421,7 +2421,7 @@ button.mini-face {
     bottom: 0;
     z-index: 50;
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     background: var(--surface);
     border-top: 1px solid var(--border);
     padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
@@ -3263,3 +3263,21 @@ button.mini-face {
     transition: none;
   }
 }
+
+.page-practice {
+  margin: auto;
+  width: min(620px, 94vw);
+  max-height: 85vh;
+  padding: clamp(18px, 4vw, 36px);
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  overflow-wrap: anywhere;
+}
+.page-practice::backdrop { background: var(--bg); }
+.page-practice header { display: flex; align-items: center; justify-content: space-between; }
+.page-practice .study-column { margin: 32px 0 18px; }
+.page-practice small, .page-practice header { color: var(--fg-soft); font-size: 13px; }
+.page-practice img { max-height: 40vh; object-fit: contain; }
+.lecture-bar .recite-btn { flex-shrink: 0; }

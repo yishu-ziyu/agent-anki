@@ -1,0 +1,20 @@
+{
+  "productName": "Agent Anki 本地学习",
+  "identifier": "com.agentanki.localstudy",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Agent Anki 本地学习",
+        "width": 1240,
+        "height": 820,
+        "minWidth": 380,
+        "minHeight": 560,
+        "resizable": true,
+        "transparent": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
+      }
+    ]
+  }
+}
