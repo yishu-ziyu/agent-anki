@@ -21,6 +21,7 @@ type Opener = (bytes: ArrayBuffer) => Promise<LectureDoc>;
 
 const OPENERS: Record<string, () => Promise<Opener>> = {
   pdf: async () => (await import('./pdf.js')).openPdf,
+  pptx: async () => (await import('./pptx.js')).openPptx,
 };
 
 export const LECTURE_TYPES = Object.keys(OPENERS);
