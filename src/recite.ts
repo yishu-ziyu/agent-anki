@@ -159,3 +159,6 @@ export function heard(lines: string[], said: string): boolean[] {
     return got / total >= PASS && !swapped && !missed.some((x) => x.sign) && !added.some((x) => x.sign);
   });
 }
+
+/** Whether the word alone says which way something goes, like 增加 or decrease. */
+export const turnsIt = (word: string) => tokens(word).some((t) => t.sign && !/\d/.test(t.t)) && Array.from(word).length <= (CJK.test(word) ? 2 : 10);

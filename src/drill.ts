@@ -1,5 +1,5 @@
-import { findQuote, glyphsText, spanText, timesBefore, type Box, type PageText, type Span } from './lectureText.js';
-import { heard, type Line } from './recite.js';
+import { CJK, findQuote, glyphsText, spanText, timesBefore, type Box, type PageText, type Span } from './lectureText.js';
+import { heard, turnsIt, type Line } from './recite.js';
 import type { DrillPlan } from './types.js';
 
 /** From light to heavy. Each one takes more away from the page. */
@@ -42,6 +42,9 @@ function everywhere(text: PageText, word: string): Span[] {
   }
 }
 
+/** Words like "增加" or "decrease" come up everywhere without giving the answer; a term does give it. */
+const isTerm = (word: string) => (CJK.test(word) ? !turnsIt(word) : /\s|\d|[A-Z]/.test(word));
+
 const inside = (a: Span, b: Span) => a.from >= b.from && a.to <= b.to;
 const overlap = (a: Span, b: Span) => a.from < b.to && b.from < a.to;
 
@@ -65,9 +68,11 @@ function wordSteps(plan: DrillPlan, { lines, text, pictures }: Page): Step[] {
       for (const word of point.words.slice(0, most)) {
         const own = findQuote(text.glyphs, word, line.span);
         if (!own || steps.some((s) => bare(s.hidden) === bare(word))) continue;
-        // Two letters like "增加" come up everywhere without giving the answer; a term does give it.
+        // "If a ____ in income leads to a ____ in demand" can be filled in either way.
         const same = everywhere(text, word).filter((s) => s.from !== own.from);
-        const others = bare(word).length > 2 ? same : same.filter((s) => inside(s, line.span));
+        const here = same.filter((s) => inside(s, line.span));
+        if (here.length && turnsIt(word)) continue;
+        const others = isTerm(word) ? same : here;
         if (others.length > ELSEWHERE) continue;
         steps.push({
           lines: [line],

@@ -16,8 +16,8 @@ use crate::workspace::Workspace;
 const MAX_POINTS: usize = 8;
 const MAX_QUESTIONS: usize = 5;
 const WORD_CHARS: usize = 24;
-const ASK_CHARS: usize = 60;
-const ANSWER_CHARS: usize = 160;
+const ASK_WIDTH: usize = 60;
+const ANSWER_WIDTH: usize = 160;
 const SAID_CHARS: usize = 1500;
 /// Raise it when the instructions change, so that saved plans are made again.
 const PLAN_VERSION: u32 = 2;
@@ -77,6 +77,12 @@ fn size(s: &str) -> usize {
     s.chars().filter(|c| c.is_alphanumeric()).count()
 }
 
+/// How long it is to read, in Chinese characters: about three letters take as much room as one.
+fn width(s: &str) -> usize {
+    let letters = s.chars().filter(char::is_ascii).count();
+    s.chars().count() - letters + letters / 3
+}
+
 /// The piece as it stands in the line, or nothing when the AI changed even one character.
 fn piece(line: &str, wanted: &str) -> Option<String> {
     let wanted = one_line(wanted);
@@ -105,7 +111,10 @@ fn opening(line: &str, wanted: &str, longest_word: usize) -> String {
     let leads = LEADS.iter().any(|w| keep.trim_end().ends_with(w));
     if !ends(&keep) && !leads {
         if let Some((at, c)) = keep.char_indices().rev().find(|(_, c)| "，,；;：:".contains(*c)) {
-            if size(&keep[..at]) >= 3 {
+            // "Similarly," alone gives nothing to go on.
+            let says = keep[..at].chars().filter(|c| !c.is_ascii() && c.is_alphanumeric()).count()
+                + keep[..at].split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).count();
+            if says >= 3 {
                 keep.truncate(at + c.len_utf8());
             }
         }
@@ -125,7 +134,12 @@ fn check_plan(plan: DrillPlan, lines: &[String], page: &str) -> DrillPlan {
         let mut words: Vec<String> = Vec::new();
         for w in p.words.iter().filter_map(|w| piece(&line, w)) {
             let label = line.strip_prefix(w.as_str()).is_some_and(|r| r.trim_start().starts_with(['：', ':']));
-            let fits = !label && w.chars().count() <= WORD_CHARS && size(&w) * 2 <= size(&line);
+            // "(40)+0.5= 10.5": the page works it out right there.
+            let worked_out = w.chars().all(|c| c.is_ascii_digit() || c == '.')
+                && line.split_once(w.as_str()).is_some_and(|(before, _)| {
+                    before.trim_end().strip_suffix('=').is_some_and(|b| b.trim_end().ends_with(|c: char| c.is_ascii_digit() || c == ')'))
+                });
+            let fits = !label && !worked_out && w.chars().count() <= WORD_CHARS && size(&w) * 2 <= size(&line);
             if fits && !words.iter().any(|o| o.contains(&w) || w.contains(o.as_str())) {
                 words.push(w);
             }
@@ -155,8 +169,8 @@ fn check_plan(plan: DrillPlan, lines: &[String], page: &str) -> DrillPlan {
             !ask.is_empty()
                 && !answer.is_empty()
                 && !q.lines.is_empty()
-                && q.ask.chars().count() <= ASK_CHARS
-                && q.answer.chars().count() <= ANSWER_CHARS
+                && width(&q.ask) <= ASK_WIDTH
+                && width(&q.answer) <= ANSWER_WIDTH
                 && !(size(&q.answer) >= 3 && ask.contains(&answer))
                 && numbers(&q.answer).iter().all(|n| known.contains(n))
         })
