@@ -11,8 +11,10 @@ import {
   type PageText,
   type Span,
 } from '../lectureText.js';
+import { coverBoxes } from '../recite.js';
 import type { DocPage, LectureDoc } from '../lectureDoc.js';
 import type { Region } from '../types.js';
+import type { CoverLine } from './Recital.js';
 
 export interface PageMark {
   key: string;
@@ -36,6 +38,10 @@ interface LecturePageProps {
   width: number;
   ratio: number;
   marks: PageMark[];
+  /** While the page is recited: the lines to hide. Nothing can be tapped then. */
+  cover?: CoverLine[];
+  /** Lines missed in the last recital that have no card yet. */
+  missed?: string[];
   /** The mark whose two ends can be dragged. */
   activeKey: string | null;
   onTap: (picked: Picked) => void;
@@ -72,6 +78,8 @@ export const LecturePage = memo(function LecturePage({
   width,
   ratio,
   marks,
+  cover,
+  missed,
   activeKey,
   onTap,
   onBlank,
@@ -168,7 +176,7 @@ export const LecturePage = memo(function LecturePage({
     : [];
 
   const down = (e: PointerEvent) => {
-    if (e.button !== 0 || !page) return;
+    if (e.button !== 0 || !page || cover) return;
     const [x, y] = pointOf(e);
     const glyph = text ? glyphAt(text.glyphs, x, y) : null;
     if (glyph === null && e.pointerType !== 'mouse') return;
@@ -182,6 +190,7 @@ export const LecturePage = memo(function LecturePage({
   };
 
   const move = (e: PointerEvent) => {
+    if (cover) return;
     const [x, y] = pointOf(e);
     if (!drag) {
       const glyph = text ? glyphAt(text.glyphs, x, y) : null;
@@ -265,7 +274,7 @@ export const LecturePage = memo(function LecturePage({
   return (
     <div
       ref={box}
-      className={`lecture-page${hover ? ' over-text' : ''}`}
+      className={`lecture-page${hover ? ' over-text' : ''}${cover ? ' covered' : ''}`}
       style={{ width, height }}
       data-page={number}
       onPointerDown={down}
@@ -280,6 +289,19 @@ export const LecturePage = memo(function LecturePage({
           {reading === 'busy' ? <span className="text-shimmer">正在认字…</span> : '这一页的字没认出来，可以拖个框剪图。'}
         </p>
       )}
+      {text && cover
+        ? cover.flatMap((line) =>
+            coverBoxes(text, line, line.shown).map((b, i) => (
+              <i key={`${line.span.from}-${i}`} className={`cover-line${line.said ? ' said' : ''}`} style={place(b)} />
+            ))
+          )
+        : null}
+      {text &&
+        !cover &&
+        missed?.flatMap((quote) => {
+          const span = findQuote(text.glyphs, quote);
+          return span ? boxesOf(span).map((b, i) => <i key={`${quote}-${i}`} className="mark missed" style={place(b)} />) : [];
+        })}
       {hover && boxesOf(hover).map((b, i) => <i key={i} className="mark hover" style={place(b)} />)}
       {placed
         .filter((m) => !(drag?.kind === 'end' && drag.key === m.key))
@@ -322,7 +344,7 @@ export const LecturePage = memo(function LecturePage({
             />
           );
         })}
-      {text?.spans.map((s) => (
+      {!cover && text?.spans.map((s) => (
         <button
           key={s.from}
           type="button"

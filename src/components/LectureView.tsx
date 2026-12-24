@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } 
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { FileUp, X } from '../icons.js';
 import { ipc } from '../ipc.js';
-import { timesBefore, type PageText } from '../lectureText.js';
+import { spanText, timesBefore, type PageText } from '../lectureText.js';
 import { lookingAt } from '../ocr.js';
+import { linesToRecite, type Line } from '../recite.js';
 import { openLecture, type LectureDoc } from '../lectureDoc.js';
 import type { CardWithState, Lecture, LectureMark, Region, StoredMediaRef } from '../types.js';
 import { LecturePage, type PageMark, type Picked } from './LecturePage.js';
+import { Recital, type CoverLine, type RecitalPage, type RecitalResult } from './Recital.js';
 import { normalizeMediaUrl } from './MarkdownText.js';
 
 interface LectureViewProps {
@@ -29,6 +31,19 @@ interface Item extends PageMark {
 const LAST = 'aa:lecture';
 const pageKey = (file: string) => `aa:lecture-page:${file}`;
 const PAGE_MAX = 860;
+/** A page forgotten whole must not turn into a pile: this many cards at a time. */
+const CARDS_AT_ONCE = 5;
+const QUESTIONS_AT_ONCE = 3;
+
+interface Recited extends RecitalResult {
+  page: number;
+  context: string;
+  total: number;
+  /** Missed lines that had a card already. */
+  had: number;
+  made: number;
+  left: Line[];
+}
 
 const toItem = (card: CardWithState): Item => ({
   key: card.id,
@@ -57,6 +72,9 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
   const [flipped, setFlipped] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [width, setWidth] = useState(0);
+  const [recital, setRecital] = useState<RecitalPage | null>(null);
+  const [covered, setCovered] = useState<CoverLine[]>([]);
+  const [recited, setRecited] = useState<Recited | null>(null);
   const scroller = useRef<HTMLDivElement | null>(null);
   const itemsNow = useRef<Item[]>([]);
   itemsNow.current = items;
@@ -110,6 +128,8 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     setDoc(null);
     setItems([]);
     setActive(null);
+    setRecital(null);
+    setRecited(null);
     void (async () => {
       try {
         const [bytes, cards] = await Promise.all([ipc.readLecture(lecture.file), ipc.getCards(lecture.title, 'all')]);
@@ -278,6 +298,54 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     }
   };
 
+  const startRecital = async () => {
+    try {
+      const from = await doc!.page(page);
+      const text = await from.text();
+      const lines = linesToRecite(text, from.height);
+      if (!lines.length) return onToast('这一页没有整句的话可以背。', true);
+      setActive(null);
+      setRecited(null);
+      setCovered(lines.map((l) => ({ ...l, said: false, shown: 0 })));
+      setRecital({ page, text, lines });
+      goTo(page, 'instant');
+    } catch (err) {
+      onToast(String(err), true);
+    }
+  };
+
+  /** Turn the next few missed lines into cards, first line of the page on top. */
+  const makeCards = async (from: Recited) => {
+    const now = from.left.slice(0, CARDS_AT_ONCE);
+    setRecited({ ...from, made: from.made + now.length, left: from.left.slice(now.length) });
+    const waiting = now
+      .slice()
+      .reverse()
+      .map((l) => add({ page: from.page, quote: l.text, context: from.context }, hasKimiKey ? 'asking' : 'choose'))
+      .reverse();
+    setActive(null);
+    await Promise.all(
+      Array.from({ length: QUESTIONS_AT_ONCE }, async () => {
+        for (let item = waiting.shift(); item; item = waiting.shift()) await ask(item);
+      })
+    );
+  };
+
+  const finishRecital = (result: RecitalResult) => {
+    const { page: n, text, lines } = recital!;
+    setRecital(null);
+    const left = result.missed.filter((l) => !itemsNow.current.some((i) => i.page === n && i.quote === l.text));
+    void makeCards({
+      ...result,
+      page: n,
+      context: text.spans.map((s) => spanText(text.glyphs, s)).join('\n'),
+      total: lines.length,
+      had: result.missed.length - left.length,
+      made: 0,
+      left,
+    });
+  };
+
   const handlers = useRef({ tap, blankOut, adjust, picture });
   handlers.current = { tap, blankOut, adjust, picture };
   const onTap = useCallback((p: Picked) => handlers.current.tap(p), []);
@@ -294,6 +362,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     return map;
   }, [items]);
 
+  const missedTexts = useMemo(() => recited?.left.map((l) => l.text), [recited]);
   const due = items.filter((i) => i.card?.isDue).length;
   const pick = () => void bringIn(ipc.pickLecture);
 
@@ -313,6 +382,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
           className="lecture-name"
           aria-label="换一份讲义"
           value={file ?? ''}
+          disabled={!!recital}
           onChange={(e) => open(lectures!.find((l) => l.file === e.target.value)!)}
         >
           {lectures?.map((l) => (
@@ -320,6 +390,15 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
           ))}
         </select>
         {doc && (
+          <button
+            type="button"
+            className="recite-btn"
+            onClick={() => (recital ? setRecital(null) : void startRecital())}
+          >
+            {recital ? '不背了' : '合上背'}
+          </button>
+        )}
+        {doc && !recital && (
           <label className="lecture-count">
             <input
               key={page}
@@ -342,7 +421,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
         </button>
       </div>
 
-      <div className="lecture-scroll" ref={scroller}>
+      <div className={`lecture-scroll${recital ? ' reciting' : ''}`} ref={scroller}>
         {!doc && <p className="lecture-wait"><span className="text-shimmer">正在打开讲义…</span></p>}
         {doc && width > 0 &&
           Array.from({ length: doc.pageCount }, (_, i) => (
@@ -352,7 +431,9 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
               number={i + 1}
               width={width}
               ratio={ratio}
-              marks={byPage.get(i + 1) ?? NONE}
+              marks={recital?.page === i + 1 ? NONE : (byPage.get(i + 1) ?? NONE)}
+              cover={recital?.page === i + 1 ? covered : undefined}
+              missed={recited?.page === i + 1 ? missedTexts : undefined}
               activeKey={active}
               onTap={onTap}
               onBlank={onBlank}
@@ -364,13 +445,34 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
       </div>
 
       <section className="tray" aria-label="做好的卡" aria-live="polite">
-        {items.length === 0 && doc && (
+        {recital ? (
+          <Recital
+            key={recital.page}
+            recital={recital}
+            hasKimiKey={hasKimiKey}
+            onCover={setCovered}
+            onDone={finishRecital}
+            onToast={onToast}
+          />
+        ) : (
+        <>
+        {items.length === 0 && doc && !recited && (
           <p className="tray-empty">点一句，这里就多一张卡。<br />划几个字，就把那几个字挖空。<br />在图上拖个框，就把图剪下来。</p>
         )}
         {due > 0 && (
           <button type="button" className="squish-btn tray-start" onClick={() => onReview(lecture!.title)}>
             复习这 {due} 张
           </button>
+        )}
+        {recited && (
+          <div className="recited">
+            <p>{summary(recited)}</p>
+            {recited.left.length > 0 && (
+              <button type="button" onClick={() => void makeCards(recited)}>
+                再做 {Math.min(CARDS_AT_ONCE, recited.left.length)} 张
+              </button>
+            )}
+          </div>
         )}
         <div className="tray-list">
           {items.map((i) => (
@@ -389,12 +491,25 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
             />
           ))}
         </div>
+        </>
+        )}
       </section>
     </div>
   );
 }
 
 const NONE: Item[] = [];
+
+function summary({ page, total, missed, wrong, had, made, left }: Recited) {
+  if (!missed.length) return `第 ${page} 页 ${total} 句，都背出来了。`;
+  return [
+    `第 ${page} 页 ${total} 句，漏了 ${missed.length} 句${wrong ? `，其中 ${wrong} 句说反了或说错了` : ''}。`,
+    had && `${had} 句本来就有卡。`,
+    made && (left.length ? `先做 ${made} 张，剩下的在讲义上标了黄。` : `做成 ${made} 张卡。`),
+  ]
+    .filter(Boolean)
+    .join('');
+}
 
 interface TrayCardProps {
   item: Item;

@@ -12,7 +12,7 @@ mod vision;
 
 use anki_core::{
     find_desktop_root,
-    lecture::{Lecture, LectureMark, QuestionDraft},
+    lecture::{Lecture, LectureMark, QuestionDraft, RecitalVerdict},
     media::{mime_from_ext, resolve_safe_media_path},
     AnkiImportResult, CardWithState, CurateLoopResult, DraftCard, FsrsOptimizationReport,
     KimiTestResult, OcclusionMask, PluginSummary, PublicSettings, RawDeckPayload, ReviewRating,
@@ -360,6 +360,15 @@ async fn draft_lecture_question(
         .draft_lecture_question(&quote, &context)
         .await
         .map_err(err_str)
+}
+
+#[tauri::command]
+async fn judge_recital(
+    state: State<'_, AppState>,
+    lines: Vec<String>,
+    said: String,
+) -> Result<Vec<RecitalVerdict>, String> {
+    state.ws.judge_recital(&lines, &said).await.map_err(err_str)
 }
 
 #[tauri::command]
@@ -940,6 +949,7 @@ pub fn run() {
             save_page_text,
             recognize_picture,
             draft_lecture_question,
+            judge_recital,
             add_lecture_card,
             add_lecture_picture,
             accept_draft,

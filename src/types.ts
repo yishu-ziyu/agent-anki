@@ -483,3 +483,10 @@ export interface AnkiConnectStatus {
   bindAddr: string | null;
   lastError: string | null;
 }
+
+/** What the AI says about one covered line, with the learner's own words that it rests on. */
+export interface RecitalVerdict {
+  line: number;
+  result: 'said' | 'wrong';
+  words: string;
+}

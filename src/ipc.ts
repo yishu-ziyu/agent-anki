@@ -18,6 +18,7 @@ import type {
   PluginSummary,
   PublicSettings,
   QuestionDraft,
+  RecitalVerdict,
   RawDeckPayload,
   ReviewRating,
   SaveRawResult,
@@ -167,6 +168,8 @@ export const ipc = {
 
   draftLectureQuestion: (quote: string, context: string) =>
     invoke<QuestionDraft>('draft_lecture_question', { quote, context }),
+
+  judgeRecital: (lines: string[], said: string) => invoke<RecitalVerdict[]>('judge_recital', { lines, said }),
 
   addLectureCard: (mark: LectureMark, draft?: QuestionDraft) =>
     invoke<CardWithState>('add_lecture_card', { mark, draft: draft ?? null }),
