@@ -20,7 +20,7 @@ const ASK_WIDTH: usize = 60;
 const ANSWER_WIDTH: usize = 160;
 const SAID_CHARS: usize = 1500;
 /// Raise it when the instructions change, so that saved plans are made again.
-const PLAN_VERSION: u32 = 4;
+const PLAN_VERSION: u32 = 5;
 
 const TEACHING: &str = "讲解";
 fn teaching() -> String {
@@ -122,7 +122,11 @@ fn opening(line: &str, wanted: &str, longest_word: usize) -> String {
     let ends = |s: &str| s.trim_end().ends_with(['，', ',', '；', ';', '：', ':', '、']);
     let leads = LEADS.iter().any(|w| keep.trim_end().ends_with(w));
     if !ends(&keep) && !leads {
-        if let Some((at, c)) = keep.char_indices().rev().find(|(_, c)| "，,；;：:".contains(*c)) {
+        let whole = |s: &str| {
+            s.chars().filter(|c| "(（[{".contains(*c)).count() == s.chars().filter(|c| ")）]}".contains(*c)).count()
+        };
+        let last_stop = keep.char_indices().rev().find(|(at, c)| "，,；;：:".contains(*c) && whole(&keep[..*at]));
+        if let Some((at, c)) = last_stop {
             // "Similarly," alone gives nothing to go on.
             let says = keep[..at].chars().filter(|c| !c.is_ascii() && c.is_alphanumeric()).count()
                 + keep[..at].split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).count();
@@ -131,8 +135,49 @@ fn opening(line: &str, wanted: &str, longest_word: usize) -> String {
             }
         }
     }
+    let only_a_result = !has_han(&line[keep.len()..])
+        && line.rsplit_once('=').is_some_and(|(_, result)| worked_out(line, result.trim()));
     let rest = size(line) - size(&keep);
-    if size(&keep) >= 3 && rest > longest_word.max(2) { keep } else { String::new() }
+    if !only_a_result && size(&keep) >= 3 && rest > longest_word.max(2) { keep } else { String::new() }
+}
+
+fn is_han(c: char) -> bool {
+    ('\u{4e00}'..='\u{9fff}').contains(&c)
+}
+
+fn has_han(s: &str) -> bool {
+    s.contains(is_han)
+}
+
+/// A number, a tuple of numbers, or a number with a short unit: "0.6", "3/5", "0.5 ↓", "22.89 美元".
+fn is_result(w: &str) -> bool {
+    let number = w.trim_end_matches(is_han);
+    w.chars().count() - number.chars().count() <= 3
+        && number.contains(|c: char| c.is_ascii_digit())
+        && number.chars().all(|c| c.is_ascii_digit() || ".,%/−-()↑↓ ".contains(c))
+}
+
+/// The page computes w right there, for one example: with other givens it would be another number.
+/// "c = 1" and "b ≈ 0.75" are set, not computed, and stay worth knowing.
+fn worked_out(line: &str, w: &str) -> bool {
+    if !is_result(w) {
+        return false;
+    }
+    let solution = w.starts_with('(') && w.contains(',');
+    line.match_indices(w).any(|(at, _)| {
+        let before = &line[..at];
+        if solution && before.contains('=') {
+            return true;
+        }
+        let Some(left) = before.trim_end_matches([' ', '(', '（']).strip_suffix(['=', '≈']) else { return false };
+        if left.trim_end().ends_with(|c: char| c.is_ascii_digit() || ")）%".contains(c)) {
+            return true;
+        }
+        let clause = left.rsplit(['。', '；']).next().unwrap_or(left);
+        // "⇒ q = 0.6" solves for q; "⇒ 经济利润 = 0" states a conclusion.
+        ["解得", "求得", "算得"].iter().any(|m| clause.contains(m))
+            || clause.rfind(['⇒', '∴']).is_some_and(|from| !has_han(&clause[from..]))
+    })
 }
 
 /// Drop everything the page cannot back, and everything that leaves nothing to go by.
@@ -146,16 +191,11 @@ fn check_plan(plan: DrillPlan, lines: &[String], page: &str) -> DrillPlan {
         let mut words: Vec<String> = Vec::new();
         for w in p.words.iter().filter_map(|w| piece(&line, w)) {
             let label = line.strip_prefix(w.as_str()).is_some_and(|r| r.trim_start().starts_with(['：', ':']));
-            // "(40)+0.5= 10.5": the page works it out right there.
-            let worked_out = w.chars().all(|c| c.is_ascii_digit() || c == '.')
-                && line.split_once(w.as_str()).is_some_and(|(before, _)| {
-                    before.trim_end().strip_suffix('=').is_some_and(|b| b.trim_end().ends_with(|c: char| c.is_ascii_digit() || c == ')'))
-                });
             // One letter or "min" out of a formula says nothing by itself.
             let symbol = w.is_ascii()
                 && !w.contains(|c: char| c.is_ascii_digit())
                 && (size(&w) <= 1 || ["min", "max", "log", "ln", "exp", "lim"].contains(&w.as_str()));
-            let fits = !label && !symbol && !worked_out && w.chars().count() <= WORD_CHARS && size(&w) * 2 <= size(&line);
+            let fits = !label && !symbol && !worked_out(&line, &w) && w.chars().count() <= WORD_CHARS && size(&w) * 2 <= size(&line);
             if fits && !words.iter().any(|o| o.contains(&w) || w.contains(o.as_str())) {
                 words.push(w);
             }
@@ -199,6 +239,7 @@ fn check_plan(plan: DrillPlan, lines: &[String], page: &str) -> DrillPlan {
                 && width(&q.answer) <= ANSWER_WIDTH
                 && !(size(&q.answer) >= 3 && ask.contains(&answer))
                 && !(size(&q.key) >= 2 && ask.contains(&bare(&q.key)))
+                && !q.lines.iter().any(|l| worked_out(&one_line(&lines[*l]), &q.key))
                 && numbers(&q.answer).iter().all(|n| known.contains(n))
         })
         .take(MAX_QUESTIONS)
@@ -455,5 +496,59 @@ mod tests {
         assert_eq!(got.points[0].words, ["因变量"]);
         assert_eq!(got.questions.len(), 1);
         assert_eq!(got.questions[0].ask, "用什么求最小的误差？");
+    }
+
+    fn hides(line: &str, w: &str) -> bool {
+        let raw = json!({ "points": [{ "line": 0, "words": [w] }] }).to_string();
+        let got = check_plan(plan(&raw), &[line.to_string()], line);
+        got.points.iter().any(|p| p.words.iter().any(|x| x == w))
+    }
+
+    #[test]
+    fn numbers_worked_out_in_an_example_are_not_for_learning() {
+        for (line, w) in [
+            ("如果 V 在纳什均衡中采取混合策略，则选择 L 和 R 的期望效用必须相等，即 E[UV (L, q)] = E[UV (R, q)] ⇒ q = 0.6", "0.6"),
+            ("E[US (p, ℓ)] = E[US (p, r )] ⇒ p = 0.7", "0.7"),
+            ("NE = ((0.7, 0.3), (0.6, 0.4))", "(0.6, 0.4)"),
+            ("E[UV (L, q)] = E[UV (R, q)] ⇒ q = 0.5 ↓", "0.5 ↓"),
+            ("求得 x = 2/5 和 y = 3/5", "3/5"),
+            ("因此，单位成本为 2060/90 = 22.89 美元", "22.89 美元"),
+            ("见面概率 = 2/3 ∗ 1/3 + 1/3 ∗ 2/3 = 4/9（超过一半的概率见不到）", "4/9"),
+            ("投资回报率下降了（1/1 = 100% > 1.9/3 ≈ 63%）", "63%"),
+            ("第一四分位数是排名为 (0.25)(40)+0.5= 10.5的观测值", "10.5"),
+        ] {
+            assert!(!hides(line, w), "{w} in {line}");
+        }
+    }
+
+    #[test]
+    fn numbers_that_are_set_are_for_learning() {
+        for (line, w) in [
+            ("最后一个字节的延续位 c = 1", "1"),
+            ("当 r = 1 时，负二项分布就是几何分布", "1"),
+            ("p(s) = 0 意味着不会选择纯策略 s", "不会选择"),
+            ("弹性大于 1，叫富有弹性", "大于 1"),
+            ("参数 b 通常取 b ≈ 0.75", "0.75"),
+            ("一般把平滑常数定为 a = 0.3", "0.3"),
+            ("完全竞争市场长期均衡 ⇒ 经济利润 = 0", "0"),
+            ("求得 s∗₁ = 1 + bs₂", "1 + bs₂"),
+        ] {
+            assert!(hides(line, w), "{w} in {line}");
+        }
+    }
+
+    #[test]
+    fn worked_out_numbers_are_not_asked_for_in_other_ways() {
+        let line = "E[US (p, ℓ)] = E[US (p, r )] ⇒ p = 0.7";
+        let got = check_plan(
+            plan(r#"{"questions":[{"ask":"p 是多少？","answer":"p = 0.7","key":"0.7","lines":[0]}]}"#),
+            &[line.to_string()],
+            line,
+        );
+        assert!(got.questions.is_empty());
+        assert_eq!(opening(line, "E[US (p, ℓ)] = E[US (p,", 2), "");
+        assert_eq!(opening(line, "E[US (p, ℓ)] = E[US (p, r )]", 2), "");
+        let line = "当 E[US (p, ℓ)] = E[US (p, r )] 时，两种打法一样好，怎么选都行";
+        assert_eq!(opening(line, "当 E[US (p, ℓ)] = E[US (p, r )] 时，两种打法一样好", 2), "当 E[US (p, ℓ)] = E[US (p, r )] 时，");
     }
 }
