@@ -20,7 +20,7 @@ const ASK_CHARS: usize = 60;
 const ANSWER_CHARS: usize = 160;
 const SAID_CHARS: usize = 1500;
 /// Raise it when the instructions change, so that saved plans are made again.
-const PLAN_VERSION: u32 = 1;
+const PLAN_VERSION: u32 = 2;
 
 /// One sentence worth remembering, with what each weight hides in it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -124,7 +124,8 @@ fn check_plan(plan: DrillPlan, lines: &[String], page: &str) -> DrillPlan {
         }
         let mut words: Vec<String> = Vec::new();
         for w in p.words.iter().filter_map(|w| piece(&line, w)) {
-            let fits = w.chars().count() <= WORD_CHARS && size(&w) * 2 <= size(&line);
+            let label = line.strip_prefix(w.as_str()).is_some_and(|r| r.trim_start().starts_with(['：', ':']));
+            let fits = !label && w.chars().count() <= WORD_CHARS && size(&w) * 2 <= size(&line);
             if fits && !words.iter().any(|o| o.contains(&w) || w.contains(o.as_str())) {
                 words.push(w);
             }
@@ -182,9 +183,15 @@ async fn make_plan(
         3000,
     )
     .await?;
-    let plan: DrillPlan = extract_json_value(&reply.content)
+    let raw = extract_json_value(&reply.content);
+    // It names the kind of page rightly but does not always leave such a page empty itself.
+    let teaches = raw.as_ref().and_then(|v| v["kind"].as_str()).is_none_or(|k| k == "讲解");
+    let plan: DrillPlan = raw
         .and_then(|v| serde_json::from_value(v).ok())
         .ok_or_else(|| CoreError::External("AI 没有按格式回答。".into()))?;
+    if !teaches {
+        return Ok(DrillPlan::default());
+    }
     Ok(check_plan(plan, lines, &[lines, others].concat().join("\n")))
 }
 

@@ -8,6 +8,8 @@ export interface Line {
 
 const LETTER = /[\p{L}\p{N}]/u;
 const HEADING = /^\d+(?:\.\d+)+\s|[:：]$|[(（]\d+\/\d+[)）]$/;
+/** A piece of a formula, or a question the page puts to its reader. */
+const NOT_SAID = /^[=≈<>≤≥+*/−-]|^[^:：]*[?？]$/;
 const size = (s: string) =>
   Array.from(s.matchAll(/[\u3400-\u9fff]|[\p{L}\p{N}]+/gu)).reduce((n, [w]) => n + (CJK.test(w) ? 1 : 2), 0);
 
@@ -23,7 +25,7 @@ export function linesToLearn(text: PageText, pageHeight: number): Line[] {
     const said = spanText(text.glyphs, span);
     if (size(said) < 7 || !LETTER.test(said) || pictureBox(text, span)) return [];
     const title = first.h > usual * 1.2 && first.y < pageHeight * 0.25 && size(said) < 20 && !/[，。；,;]/.test(said);
-    if (title || HEADING.test(said)) return [];
+    if (title || HEADING.test(said) || NOT_SAID.test(said)) return [];
     if (first.y > pageHeight * 0.93 || first.y + first.h < pageHeight * 0.05) return [];
     return [{ span, text: said }];
   });

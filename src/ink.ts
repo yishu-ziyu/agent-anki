@@ -32,7 +32,7 @@ export async function picturesUnder(page: DocPage, text: PageText, lines: Line[]
     const boxes = spanBoxes(text.glyphs, line.span);
     const last = boxes[boxes.length - 1];
     const from = last.y + last.h * 1.15;
-    const next = written.map((b) => b.y - b.h * 0.15).filter((y) => y > from);
+    const next = written.filter((b) => b.y > last.y + last.h * 0.5).map((b) => b.y - b.h * 0.15);
     const to = Math.min(...next, height * 0.93);
     if (to - from < last.h * 0.8) return null;
     const ink = inkIn(width * 0.05, from, width * 0.95, to);

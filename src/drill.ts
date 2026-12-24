@@ -4,9 +4,9 @@ import type { DrillPlan } from './types.js';
 
 /** From light to heavy. Each one takes more away from the page. */
 export const WEIGHTS = [
-  { name: '填词', does: '句子都在，说出盖住的词。' },
-  { name: '补半句', does: '开头留着，把后半句说完。意思对就算。' },
-  { name: '讲明白', does: '只剩问题，用自己的话讲。不用照原文。' },
+  { name: '填词', does: '说出盖住的词。' },
+  { name: '补半句', does: '说完后半句，意思对就行。' },
+  { name: '讲明白', does: '用自己的话讲，不用照原文。' },
 ] as const;
 
 /** Share of right answers that moves a page up to the next weight. */
