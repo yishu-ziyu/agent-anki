@@ -53,6 +53,22 @@ const isBlank = (c: string) => !c.trim();
 
 export const roughWidth = (c: string) => (CJK.test(c) ? 1 : /[ilj.,;:'| ]/.test(c) ? 0.28 : /[mwMW]/.test(c) ? 0.85 : 0.53);
 
+const widths = new Map<string, number>();
+let ruler: CanvasRenderingContext2D | null = null;
+
+/** How wide a character is next to the others, from the browser's own serif font. */
+export function glyphWidth(c: string) {
+  let w = widths.get(c);
+  if (w === undefined) {
+    ruler ??= document.createElement('canvas').getContext('2d');
+    if (!ruler) return 1;
+    ruler.font = '100px serif';
+    w = ruler.measureText(c).width / 100;
+    widths.set(c, w);
+  }
+  return w;
+}
+
 function toLines(runs: TextRun[], widthOf: (c: string) => number) {
   const glyphs: Glyph[] = [];
   const lines: Line[] = [];

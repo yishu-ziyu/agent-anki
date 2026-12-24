@@ -2,26 +2,11 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import type { PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { DocPage, LectureDoc } from './lectureDoc.js';
-import { readPage, type TextRun } from './lectureText.js';
+import { glyphWidth, readPage, type TextRun } from './lectureText.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 const assets = new URL('pdfjs/', document.baseURI).href;
-
-const widths = new Map<string, number>();
-let ruler: CanvasRenderingContext2D | null = null;
-
-function widthOf(c: string) {
-  let w = widths.get(c);
-  if (w === undefined) {
-    ruler ??= document.createElement('canvas').getContext('2d');
-    if (!ruler) return 1;
-    ruler.font = '100px serif';
-    w = ruler.measureText(c).width / 100;
-    widths.set(c, w);
-  }
-  return w;
-}
 
 async function readText(page: PDFPageProxy) {
   const { transform } = page.getViewport({ scale: 1 });
@@ -31,7 +16,7 @@ async function readText(page: PDFPageProxy) {
       ? [{ str: item.str, width: item.width, transform: pdfjs.Util.transform(transform, item.transform) }]
       : []
   );
-  return readPage(runs, widthOf);
+  return readPage(runs, glyphWidth);
 }
 
 function toDocPage(page: PDFPageProxy): DocPage {
