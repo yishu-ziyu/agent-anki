@@ -9,6 +9,14 @@ export const WEIGHTS = [
   { name: '讲明白', does: '用自己的话讲，不用照原文。' },
 ] as const;
 
+/** Why a page is not asked about, and what can be done with it instead. */
+export const UNFIT: Record<string, [string, string]> = {
+  表格: ['只有表格或图，没有整句的话，不适合考。', '在表上拖个框，就把它剪成一张卡；在那张卡上再拖个框，就把那一格盖住。'],
+  出题: ['只出了题，没写答案，考不了。', '翻到写着答案的那一页，再按「考我这页」。'],
+  安排: ['是课程安排，没有要记的内容。', '翻到讲内容的那一页，再按「考我这页」。'],
+  讲解: ['没有挑出能考的句子。', '点一句，就把它做成一张卡。'],
+};
+
 /** Share of right answers that moves a page up to the next weight. */
 export const PASS = 0.75;
 /** A round stays short enough to finish in one go. */

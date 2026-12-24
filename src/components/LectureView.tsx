@@ -5,8 +5,9 @@ import { picturesUnder } from '../ink.js';
 import { ipc } from '../ipc.js';
 import { spanText, timesBefore, type Box, type PageText } from '../lectureText.js';
 import { lookingAt } from '../ocr.js';
-import { cardOf, PASS, stepsFor, WEIGHTS, type Step } from '../drill.js';
+import { cardOf, PASS, stepsFor, UNFIT, WEIGHTS, type Step } from '../drill.js';
 import { linesToLearn, type Line } from '../recite.js';
+import { inTable, tableOn } from '../table.js';
 import { openLecture, type LectureDoc } from '../lectureDoc.js';
 import type { CardWithState, DrillPlan, Lecture, LectureMark, Region, StoredMediaRef } from '../types.js';
 import { LecturePage, type PageMark, type Picked } from './LecturePage.js';
@@ -88,6 +89,8 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
   const [practice, setPractice] = useState<Practice | null>(null);
   const [planning, setPlanning] = useState(false);
   const [covered, setCovered] = useState<DrillCover>(NO_COVER);
+  /** The page that was asked for and cannot be practised. */
+  const [unfit, setUnfit] = useState<{ page: number; kind: string } | null>(null);
   const [round, setRound] = useState<Round | null>(null);
   const scroller = useRef<HTMLDivElement | null>(null);
   const itemsNow = useRef<Item[]>([]);
@@ -317,7 +320,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
   /** Start a round. A weight the page has nothing for is skipped. */
   const begin = (on: Omit<Practice, 'weight' | 'steps'>, wanted: number) => {
     const weight = [wanted, 0, 1, 2].find((w) => stepsFor(on.plan, on, w).length);
-    if (weight === undefined) return onToast('这一页没有挑出能考的句子。', true);
+    if (weight === undefined) return setUnfit({ page: on.page, kind: on.plan.kind });
     if (weight !== wanted) onToast(`这一页没有能考「${WEIGHTS[wanted].name}」的句子。`);
     localStorage.setItem(weightKey(file!, on.page), String(weight));
     setActive(null);
@@ -330,11 +333,13 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     if (!hasKimiKey) return onToast('考什么由 AI 来挑，先到设置里填好 Kimi 的密钥。', true);
     const [from, n] = [file!, page];
     setPlanning(true);
+    setUnfit(null);
     try {
       const shown = await doc!.page(n);
       const text = await shown.text();
-      const lines = linesToLearn(text, shown.height);
-      if (!lines.length) return onToast('这一页没有整句的话可以考。', true);
+      const tables = tableOn(text);
+      const lines = linesToLearn(text, shown.height).filter((l) => !inTable(tables, text, l.span));
+      if (!lines.length) return setUnfit({ page: n, kind: tables.length ? '表格' : '讲解' });
       const others = text.spans.filter((s) => !lines.some((l) => l.span === s)).map((s) => spanText(text.glyphs, s));
       const [plan, pictures] = await Promise.all([
         ipc.planDrill(from, n, lines.map((l) => l.text), others),
@@ -459,7 +464,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
         </button>
       </div>
 
-      <div className={`lecture-scroll${practice?.weight === 2 ? ' alone' : ''}`} ref={scroller}>
+      <div className={`lecture-scroll${practice ? ' alone' : ''}`} ref={scroller}>
         {!doc && <p className="lecture-wait"><span className="text-shimmer">正在打开讲义…</span></p>}
         {doc && width > 0 &&
           Array.from({ length: doc.pageCount }, (_, i) => (
@@ -494,8 +499,14 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
           />
         ) : (
         <>
-        {items.length === 0 && doc && !round && (
+        {items.length === 0 && doc && !round && unfit?.page !== page && (
           <p className="tray-empty">点一句，这里就多一张卡。<br />划几个字，就把那几个字挖空。<br />在图上拖个框，就把图剪下来。</p>
+        )}
+        {unfit?.page === page && (
+          <p className="tray-unfit" role="status">
+            <b>第 {unfit.page} 页{(UNFIT[unfit.kind] ?? UNFIT.讲解)[0]}</b>
+            {(UNFIT[unfit.kind] ?? UNFIT.讲解)[1]}
+          </p>
         )}
         {round && <RoundEnd round={round} onAgain={(w) => begin(round.practice, w)} onMore={() => void makeCards(round)} />}
         {due > 0 && (

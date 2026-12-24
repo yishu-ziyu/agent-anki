@@ -20,7 +20,12 @@ const ASK_WIDTH: usize = 60;
 const ANSWER_WIDTH: usize = 160;
 const SAID_CHARS: usize = 1500;
 /// Raise it when the instructions change, so that saved plans are made again.
-const PLAN_VERSION: u32 = 2;
+const PLAN_VERSION: u32 = 3;
+
+const TEACHING: &str = "讲解";
+fn teaching() -> String {
+    TEACHING.into()
+}
 
 /// One sentence worth remembering, with what each weight hides in it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -40,11 +45,17 @@ pub struct DrillQuestion {
     pub ask: String,
     pub answer: String,
     pub lines: Vec<usize>,
+    /// The words the answer turns on, which the question must not say.
+    #[serde(default)]
+    pub key: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DrillPlan {
+    /// "讲解", or why the page has nothing to ask: "出题", "安排", "表格".
+    #[serde(default = "teaching")]
+    pub kind: String,
     #[serde(default)]
     pub points: Vec<DrillPoint>,
     #[serde(default)]
@@ -145,6 +156,14 @@ fn check_plan(plan: DrillPlan, lines: &[String], page: &str) -> DrillPlan {
             }
         }
         words.truncate(2);
+        // Side by side, two blanks leave nothing to tell them by: "获取____和____的观测值".
+        if let [a, b] = words.as_slice() {
+            let (at_a, at_b) = (line.find(a.as_str()).unwrap_or(0), line.find(b.as_str()).unwrap_or(0));
+            let (first, end, second) = if at_a < at_b { (0, at_a + a.len(), at_b) } else { (1, at_b + b.len(), at_a) };
+            if line.get(end..second).is_none_or(|between| size(between) <= 1) {
+                words.remove(first);
+            }
+        }
         let keep = opening(&line, &p.keep, words.iter().map(|w| size(w)).max().unwrap_or(0));
         if !words.is_empty() || !keep.is_empty() {
             points.push(DrillPoint { line: p.line, words, keep });
@@ -160,6 +179,7 @@ fn check_plan(plan: DrillPlan, lines: &[String], page: &str) -> DrillPlan {
         .questions
         .into_iter()
         .map(|q| DrillQuestion {
+            key: one_line(&q.key),
             ask: one_line(&q.ask),
             answer: one_line(&q.answer),
             lines: q.lines.into_iter().filter(|l| *l < lines.len()).collect(),
@@ -172,11 +192,12 @@ fn check_plan(plan: DrillPlan, lines: &[String], page: &str) -> DrillPlan {
                 && width(&q.ask) <= ASK_WIDTH
                 && width(&q.answer) <= ANSWER_WIDTH
                 && !(size(&q.answer) >= 3 && ask.contains(&answer))
+                && !(size(&q.key) >= 2 && ask.contains(&bare(&q.key)))
                 && numbers(&q.answer).iter().all(|n| known.contains(n))
         })
         .take(MAX_QUESTIONS)
         .collect();
-    DrillPlan { points, questions }
+    DrillPlan { kind: plan.kind, points, questions }
 }
 
 async fn make_plan(
@@ -197,14 +218,12 @@ async fn make_plan(
         3000,
     )
     .await?;
-    let raw = extract_json_value(&reply.content);
-    // It names the kind of page rightly but does not always leave such a page empty itself.
-    let teaches = raw.as_ref().and_then(|v| v["kind"].as_str()).is_none_or(|k| k == "讲解");
-    let plan: DrillPlan = raw
+    let plan: DrillPlan = extract_json_value(&reply.content)
         .and_then(|v| serde_json::from_value(v).ok())
         .ok_or_else(|| CoreError::External("AI 没有按格式回答。".into()))?;
-    if !teaches {
-        return Ok(DrillPlan::default());
+    // It names the kind of page rightly but does not always leave such a page empty itself.
+    if plan.kind != TEACHING {
+        return Ok(DrillPlan { kind: plan.kind, ..DrillPlan::default() });
     }
     Ok(check_plan(plan, lines, &[lines, others].concat().join("\n")))
 }
@@ -315,5 +334,24 @@ mod tests {
         assert_eq!(got.points[1].words, ["富有弹性"]);
         assert_eq!(got.points[1].keep, "弹性大于1，");
         assert_eq!(got.questions.len(), 1);
+    }
+
+    #[test]
+    fn a_question_does_not_say_its_answer_and_blanks_stay_apart() {
+        let lines = vec!["用规划求解求出最小的误差。".to_string(), "获取自变量和因变量的观测值".to_string()];
+        let got = check_plan(
+            plan(
+                r#"{"points":[{"line":1,"words":["因变量","自变量"]}],
+                "questions":[
+                {"ask":"规划求解里用什么求最小的误差？","answer":"用规划求解求出","key":"规划求解","lines":[0]},
+                {"ask":"用什么求最小的误差？","answer":"用规划求解求出","key":"规划求解","lines":[0]}]}"#,
+            ),
+            &lines,
+            &lines.join("\n"),
+        );
+        assert_eq!(got.kind, TEACHING);
+        assert_eq!(got.points[0].words, ["因变量"]);
+        assert_eq!(got.questions.len(), 1);
+        assert_eq!(got.questions[0].ask, "用什么求最小的误差？");
     }
 }

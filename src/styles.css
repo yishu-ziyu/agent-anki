@@ -3025,6 +3025,17 @@ button.mini-face {
   padding-left: 18px;
 }
 
+.tray-unfit {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font: 400 14px/1.6 var(--sans);
+}
+
+.tray-unfit b {
+  font-weight: 600;
+}
+
 .tray-due {
   align-self: flex-start;
   margin: 4px 0 8px;

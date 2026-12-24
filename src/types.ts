@@ -486,6 +486,8 @@ export interface AnkiConnectStatus {
 
 /** What the AI picked on one lecture page for the three weights of practice. */
 export interface DrillPlan {
+  /** 讲解, or why the page has nothing to ask: 出题, 安排, 表格. */
+  kind: string;
   /** `keep` is the opening that stays readable while the rest of the sentence is hidden. */
   points: { line: number; words: string[]; keep: string }[];
   questions: { ask: string; answer: string; lines: number[] }[];
