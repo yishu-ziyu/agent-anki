@@ -106,17 +106,22 @@ interface Placed {
   y1: number;
 }
 
-/** Apple gives lines top to bottom, so two columns come mixed. Split at empty bands, columns before rows. */
+/** Apple gives lines top to bottom, so two columns come mixed. Split at the widest gaps, columns before rows. */
 function inReadingOrder(all: Placed[]): Placed[] {
   if (all.length < 2) return all;
-  const cut = (from: 'x0' | 'y0', to: 'x1' | 'y1', gap: number) => {
+  const cut = (from: 'x0' | 'y0', to: 'x1' | 'y1', least: number) => {
     const sorted = [...all].sort((a, b) => a[from] - b[from]);
     let end = sorted[0][to];
+    let widest = least;
+    let at = 0;
     for (let i = 1; i < sorted.length; i++) {
-      if (sorted[i][from] > end + gap) return [sorted.slice(0, i), sorted.slice(i)];
+      if (sorted[i][from] - end > widest) {
+        widest = sorted[i][from] - end;
+        at = i;
+      }
       end = Math.max(end, sorted[i][to]);
     }
-    return null;
+    return at ? [sorted.slice(0, at), sorted.slice(at)] : null;
   };
   const size = median(all.map((p) => p.line.size));
   const parts = cut('x0', 'x1', size) ?? cut('y0', 'y1', 0);
@@ -125,6 +130,7 @@ function inReadingOrder(all: Placed[]): Placed[] {
 }
 
 export function fromVision(found: VisionLine[], widthOf: (c: string) => number): OcrLine[] {
+  const tilt = median(found.filter((l) => l.text.length > 9).map((l) => (l.topRight[1] - l.topLeft[1]) / (l.topRight[0] - l.topLeft[0] || 1)));
   const placed = found.map(({ text, topLeft, topRight, bottomLeft }): Placed => {
     const height = Math.hypot(bottomLeft[0] - topLeft[0], bottomLeft[1] - topLeft[1]);
     const along = [topRight[0] - topLeft[0], topRight[1] - topLeft[1]];
@@ -145,10 +151,10 @@ export function fromVision(found: VisionLine[], widthOf: (c: string) => number):
     }
     return {
       line: { size, pieces },
-      x0: topLeft[0],
-      x1: topRight[0],
-      y0: Math.min(topLeft[1], topRight[1]) + height * 0.25,
-      y1: Math.max(topLeft[1], topRight[1]) + height * 0.75,
+      x0: topLeft[0] + tilt * topLeft[1],
+      x1: topRight[0] + tilt * topRight[1],
+      y0: topLeft[1] - tilt * topLeft[0] + height * 0.2,
+      y1: topLeft[1] - tilt * topLeft[0] + height * 0.8,
     };
   });
   return inReadingOrder(placed).map((p) => p.line);
@@ -167,6 +173,8 @@ function evenSizes(lines: OcrLine[]) {
   return even;
 }
 
+const tidy = (n: number) => Math.round(n * 100) / 100;
+
 /** Turn recognised lines into the same text runs a PDF gives. `scale` is pixels per page point. */
 export function toRuns(lines: OcrLine[], scale: number): TextRun[] {
   const sizes = evenSizes(lines);
@@ -177,8 +185,8 @@ export function toRuns(lines: OcrLine[], scale: number): TextRun[] {
       const glued = next && CJK.test(p.str.slice(-1)) && CJK.test(next.str[0]) && next.x - p.x - p.width < size * 1.2;
       const run = (str: string, x: number, width: number): TextRun => ({
         str,
-        width: width / scale,
-        transform: [size / scale, 0, 0, -size / scale, x / scale, p.base / scale],
+        width: tidy(width / scale),
+        transform: [size / scale, 0, 0, -size / scale, x / scale, p.base / scale].map(tidy),
         line: n,
       });
       const own = run(p.str, p.x, glued ? next.x - p.x : p.width);

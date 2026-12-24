@@ -117,17 +117,32 @@ async function recognizeNow(file: string, page: Picture): Promise<TextRun[]> {
 }
 
 interface Job {
+  number: number;
   run(): Promise<void>;
 }
 
 const waiting: Job[] = [];
 let busy = false;
+let onScreen = 1;
 
-/** One page at a time, the page asked for last first: that is the one being looked at. */
+/** Tell the recogniser which page is being looked at, so that one goes first. */
+export const lookingAt = (number: number) => {
+  onScreen = number;
+};
+
+function nextJob() {
+  let best = 0;
+  const far = (job: Job) => Math.abs(job.number - onScreen);
+  waiting.forEach((job, i) => {
+    if (far(job) < far(waiting[best])) best = i;
+  });
+  return waiting.splice(best, 1)[0];
+}
+
 async function work() {
   if (busy) return;
   busy = true;
-  for (let job = waiting.pop(); job; job = waiting.pop()) await job.run();
+  while (waiting.length) await nextJob().run();
   busy = false;
 }
 
@@ -146,7 +161,7 @@ export function recognize(file: string, number: number, page: Picture, onStart?:
       if (kept) return kept;
       onStart?.();
       const runs = await new Promise<TextRun[]>((resolve, reject) => {
-        waiting.push({ run: () => recognizeNow(file, page).then(resolve, reject) });
+        waiting.push({ number, run: () => recognizeNow(file, page).then(resolve, reject) });
         void work();
       });
       void ipc.savePageText(file, number, runs).catch(() => {});

@@ -3,6 +3,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { FileUp, X } from '../icons.js';
 import { ipc } from '../ipc.js';
 import type { PageText } from '../lectureText.js';
+import { lookingAt } from '../ocr.js';
 import { openLecture, type LectureDoc } from '../lectureDoc.js';
 import type { CardWithState, Lecture, LectureMark, Region, StoredMediaRef } from '../types.js';
 import { LecturePage, type PageMark, type Picked } from './LecturePage.js';
@@ -151,6 +152,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
   const seen = useCallback(
     (n: number) => {
       setPage(n);
+      lookingAt(n);
       if (file && placed.current === file) localStorage.setItem(pageKey(file), String(n));
     },
     [file]
