@@ -26,7 +26,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost anki-media: http://anki-media.localhost data: blob:; media-src 'self' anki-media: http://anki-media.localhost blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self' ipc: http://ipc.localhost; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; img-src 'self' asset: http://asset.localhost anki-media: http://anki-media.localhost data: blob:; media-src 'self' anki-media: http://anki-media.localhost blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {

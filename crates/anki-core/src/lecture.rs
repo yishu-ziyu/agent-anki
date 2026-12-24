@@ -14,8 +14,14 @@ use crate::models::{
 };
 use crate::workspace::Workspace;
 
-/// File types a lecture can be, with the bytes each one starts with.
-const LECTURE_TYPES: [(&str, &[u8]); 1] = [("pdf", b"%PDF-")];
+/// File types a lecture can be, with the bytes each one starts with; a dot stands for any byte.
+const LECTURE_TYPES: [(&str, &[u8]); 5] = [
+    ("pdf", b"%PDF-"),
+    ("jpg", b"\xff\xd8\xff"),
+    ("jpeg", b"\xff\xd8\xff"),
+    ("png", b"\x89PNG\r\n\x1a\n"),
+    ("webp", b"RIFF....WEBP"),
+];
 const CONTEXT_CHARS: usize = 1500;
 const QUESTION_CHARS: usize = 80;
 const ANSWER_CHARS: usize = 120;
@@ -69,6 +75,10 @@ fn one_line(s: &str) -> String {
 fn type_of(file: &str) -> Option<(&'static str, &'static [u8])> {
     let ext = Path::new(file).extension()?.to_str()?.to_lowercase();
     LECTURE_TYPES.into_iter().find(|(name, _)| *name == ext)
+}
+
+fn starts_like(bytes: &[u8], magic: &[u8]) -> bool {
+    bytes.len() >= magic.len() && magic.iter().zip(bytes).all(|(m, b)| m == b || *m == b'.')
 }
 
 fn title_of(file: &str) -> String {
@@ -185,7 +195,7 @@ impl Workspace {
         let bytes = fs::read(source)?;
         let (ext, magic) =
             type_of(name).ok_or_else(|| CoreError::Validation("还不认识这种文件。".into()))?;
-        if !bytes.starts_with(magic) {
+        if !starts_like(&bytes, magic) {
             return Err(CoreError::Validation("这个文件打不开，内容和后缀对不上。".into()));
         }
         fs::create_dir_all(self.root_dir.join("lectures"))?;
@@ -231,6 +241,26 @@ impl Workspace {
 
     pub fn read_lecture(&self, file: &str) -> CoreResult<Vec<u8>> {
         Ok(fs::read(self.lecture_path(file)?)?)
+    }
+
+    fn page_text_path(&self, file: &str, page: u32) -> CoreResult<PathBuf> {
+        self.lecture_path(file)?;
+        Ok(self.root_dir.join("lectures").join(".ocr").join(file).join(format!("{page}.json")))
+    }
+
+    /// Text recognised earlier on a page that is only a picture.
+    pub fn read_page_text(&self, file: &str, page: u32) -> CoreResult<Option<serde_json::Value>> {
+        let path = self.page_text_path(file, page)?;
+        Ok(fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()))
+    }
+
+    pub fn save_page_text(&self, file: &str, page: u32, text: &serde_json::Value) -> CoreResult<()> {
+        let path = self.page_text_path(file, page)?;
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(path, text.to_string())?;
+        Ok(())
     }
 
     pub async fn draft_lecture_question(
@@ -384,6 +414,37 @@ mod tests {
         assert_eq!(ws.import_lecture(&src).unwrap().file, "a 2.pdf");
         assert!(ws.read_lecture("../data/state.sqlite").is_err());
         assert_eq!(ws.list_lectures().unwrap().len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pictures_are_lectures_when_their_bytes_match() {
+        let (ws, root) = temp_ws();
+        let put = |name: &str, bytes: &[u8]| {
+            let path = root.join(name);
+            fs::write(&path, bytes).unwrap();
+            ws.import_lecture(&path)
+        };
+        assert_eq!(put("黑板.JPG", b"\xff\xd8\xff\xe1 x").unwrap().file, "黑板.jpg");
+        assert!(put("a.webp", b"RIFF\x10\0\0\0WEBPVP8 ").is_ok());
+        assert!(put("b.webp", b"RIFF\x10\0\0\0WAVEfmt ").is_err());
+        assert!(put("c.webp", b"RIFF").is_err());
+        assert!(put("d.png", b"\xff\xd8\xff").is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recognised_text_is_kept_per_page_and_is_not_a_lecture() {
+        let (ws, root) = temp_ws();
+        let src = root.join("a.png");
+        fs::write(&src, b"\x89PNG\r\n\x1a\n").unwrap();
+        ws.import_lecture(&src).unwrap();
+        assert!(ws.read_page_text("a.png", 1).unwrap().is_none());
+        ws.save_page_text("a.png", 1, &json!([{ "str": "需求" }])).unwrap();
+        assert_eq!(ws.read_page_text("a.png", 1).unwrap().unwrap()[0]["str"], "需求");
+        assert!(ws.read_page_text("a.png", 2).unwrap().is_none());
+        assert!(ws.save_page_text("../a.png", 1, &json!([])).is_err());
+        assert_eq!(ws.list_lectures().unwrap().len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 }

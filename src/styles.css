@@ -1804,6 +1804,22 @@ html[data-cjk-font="wenkai"] .study-question {
   height: 100%;
 }
 
+/* Sticks to the visible part of a page taller than the window. */
+.lecture-note {
+  position: sticky;
+  top: 12px;
+  z-index: 1;
+  width: fit-content;
+  margin: 12px 12px 0 auto;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--popover);
+  box-shadow: 0 0 0 1px var(--border-strong);
+  color: var(--fg-soft);
+  font-size: 13px;
+  pointer-events: none;
+}
+
 /* The page stays white in dark mode, so marks use fixed light-mode greens. */
 .mark {
   position: absolute;

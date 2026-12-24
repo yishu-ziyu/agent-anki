@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { LECTURE_TYPES } from './lectureDoc.js';
+import type { TextRun } from './lectureText.js';
+import type { VisionLine } from './ocrText.js';
 import type {
   AnkiConnectStatus,
   AnkiImportResult,
@@ -152,6 +154,16 @@ export const ipc = {
   listLectures: () => invoke<Lecture[]>('list_lectures'),
 
   readLecture: (file: string) => invoke<ArrayBuffer>('read_lecture', { file }),
+
+  readPageText: (file: string, page: number) => invoke<TextRun[] | null>('read_page_text', { file, page }),
+
+  savePageText: (file: string, page: number, text: TextRun[]) => invoke<void>('save_page_text', { file, page, text }),
+
+  /** Null where the system has no recogniser of its own. */
+  recognizePicture: async (image: Blob, width: number, height: number) =>
+    invoke<VisionLine[] | null>('recognize_picture', new Uint8Array(await image.arrayBuffer()), {
+      headers: { width: String(width), height: String(height) },
+    }),
 
   draftLectureQuestion: (quote: string, context: string) =>
     invoke<QuestionDraft>('draft_lecture_question', { quote, context }),

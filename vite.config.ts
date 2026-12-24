@@ -1,6 +1,6 @@
 import { createReadStream, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -27,8 +27,37 @@ function pdfAssets(): Plugin {
   };
 }
 
+/** The offline text recogniser: its worker, its engine and the Chinese and English models. */
+function ocrAssets(): Plugin {
+  const own = createRequire(import.meta.url);
+  const core = dirname(own.resolve('tesseract.js-core/package.json'));
+  const model = (lang: string) =>
+    join(dirname(own.resolve(`@tesseract.js-data/${lang}/package.json`)), '4.0.0_best_int', `${lang}.traineddata.gz`);
+  const files = [
+    join(dirname(own.resolve('tesseract.js/package.json')), 'dist', 'worker.min.js'),
+    ...['', '-simd'].map((kind) => join(core, `tesseract-core${kind}-lstm.wasm.js`)),
+    model('chi_sim'),
+    model('eng'),
+  ];
+  return {
+    name: 'ocr-assets',
+    configureServer(server) {
+      server.middlewares.use('/tesseract', (req, res, next) => {
+        const file = files.find((f) => basename(f) === (req.url ?? '').split('?')[0].slice(1));
+        if (!file) return next();
+        if (file.endsWith('.js')) res.setHeader('Content-Type', 'text/javascript');
+        createReadStream(file).pipe(res);
+      });
+    },
+    generateBundle() {
+      for (const file of files)
+        this.emitFile({ type: 'asset', fileName: `tesseract/${basename(file)}`, source: readFileSync(file) });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), pdfAssets()],
+  plugins: [react(), pdfAssets(), ocrAssets()],
   clearScreen: false,
   server: {
     port: 1420,
