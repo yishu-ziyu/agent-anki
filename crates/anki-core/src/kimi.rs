@@ -1,3 +1,4 @@
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use regex::Regex;
@@ -12,11 +13,17 @@ pub struct LlmReply {
     pub finish_reason: String,
 }
 
+/// One client for the whole run, so only the first question waits for the connection.
 fn build_client() -> CoreResult<reqwest::Client> {
-    reqwest::Client::builder()
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(90))
         .build()
-        .map_err(CoreError::from)
+        .map_err(CoreError::from)?;
+    Ok(CLIENT.get_or_init(|| client).clone())
 }
 
 fn build_headers(settings: &AppSettingsInternal) -> CoreResult<HeaderMap> {
