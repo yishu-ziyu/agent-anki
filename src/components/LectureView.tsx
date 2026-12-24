@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } 
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { FileUp, X } from '../icons.js';
 import { ipc } from '../ipc.js';
-import type { PageText } from '../lectureText.js';
+import { timesBefore, type PageText } from '../lectureText.js';
 import { lookingAt } from '../ocr.js';
 import { openLecture, type LectureDoc } from '../lectureDoc.js';
 import type { CardWithState, Lecture, LectureMark, Region, StoredMediaRef } from '../types.js';
@@ -35,6 +35,7 @@ const toItem = (card: CardWithState): Item => ({
   page: card.meta?.page ?? 1,
   quote: card.meta?.quote ?? '',
   blank: card.meta?.blank,
+  nth: card.meta?.nth,
   region: card.meta?.region,
   context: '',
   state: 'done',
@@ -161,11 +162,12 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
   const patch = (key: string, next: Partial<Item>) =>
     setItems((all) => all.map((i) => (i.key === key ? { ...i, ...next } : i)));
 
-  const markOf = (i: Pick<Item, 'page' | 'quote' | 'blank' | 'region'>): LectureMark => ({
+  const markOf = (i: Pick<Item, 'page' | 'quote' | 'blank' | 'nth' | 'region'>): LectureMark => ({
     lecture: file!,
     page: i.page,
     quote: i.quote,
     blank: i.blank,
+    nth: i.nth,
     region: i.region,
   });
 
@@ -190,10 +192,10 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     }
   };
 
-  const hide = async (item: Item, blank: string) => {
+  const hide = async (item: Item, blank: string, nth = 0) => {
     try {
-      const card = await ipc.addLectureCard(markOf({ ...item, blank }));
-      await settle(item.key, card, { blank });
+      const card = await ipc.addLectureCard(markOf({ ...item, blank, nth }));
+      await settle(item.key, card, { blank, nth });
     } catch (err) {
       onToast(String(err), true);
     }
@@ -230,8 +232,8 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
   };
 
   const blankOut = (from: Picked) => {
-    const same = itemsNow.current.some((i) => i.page === from.page && i.quote === from.quote && i.blank === from.blank);
-    if (!same) void hide(add(from, 'asking'), from.blank!);
+    const same = itemsNow.current.some((i) => i.page === from.page && i.quote === from.quote && i.blank === from.blank && (i.nth ?? 0) === (from.nth ?? 0));
+    if (!same) void hide(add(from, 'asking'), from.blank!, from.nth);
   };
 
   const adjust = (key: string, to: Picked) => {
@@ -381,7 +383,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
                 setActive(i.key);
                 if (i.page !== page) goTo(i.page);
               }}
-              onHide={(word) => void hide(i, word)}
+              onHide={(word, at) => void hide(i, word, timesBefore(i.quote, word, at))}
               onCover={(rect) => void cover(i, rect)}
               onDrop={() => void drop(i)}
             />
@@ -398,7 +400,7 @@ interface TrayCardProps {
   item: Item;
   back: boolean;
   onFlip: () => void;
-  onHide: (word: string) => void;
+  onHide: (word: string, at: number) => void;
   onCover: (rect: Region) => void;
   onDrop: () => void;
 }
@@ -415,7 +417,7 @@ function TrayCard({ item, back, onFlip, onHide, onCover, onDrop }: TrayCardProps
         <small>点要背的词</small>
         <span className="mini-words">
           {words(item.quote).map((w) =>
-            w.solid ? <button key={w.at} type="button" onClick={() => onHide(w.text)}>{w.text}</button> : <span key={w.at}>{w.text}</span>
+            w.solid ? <button key={w.at} type="button" onClick={() => onHide(w.text, w.at)}>{w.text}</button> : <span key={w.at}>{w.text}</span>
           )}
         </span>
       </div>

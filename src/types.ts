@@ -27,6 +27,7 @@ export interface CardMeta {
   page?: number;
   quote?: string;
   blank?: string;
+  nth?: number;
   region?: Region;
 }
 
@@ -44,6 +45,8 @@ export interface LectureMark {
   page: number;
   quote: string;
   blank?: string;
+  /** Which one, when the hidden words come more than once in the sentence. */
+  nth?: number;
   region?: Region;
 }
 

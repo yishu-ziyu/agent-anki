@@ -55,6 +55,9 @@ pub struct LectureMark {
     pub quote: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blank: Option<String>,
+    /// Which one, when the hidden words come more than once in the sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nth: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<[f32; 4]>,
 }
@@ -112,11 +115,12 @@ fn title_of(file: &str) -> String {
 }
 
 /// Mark `blank` inside `quote` with the deck format's `[…]`, or say it is not there.
-fn cloze_of(quote: &str, blank: &str) -> CoreResult<String> {
+fn cloze_of(quote: &str, blank: &str, nth: usize) -> CoreResult<String> {
     let safe = |s: &str| s.replace('[', "［").replace(']', "］");
     let (quote, blank) = (safe(quote), safe(blank));
-    match quote.find(&blank) {
-        Some(at) if !blank.is_empty() && blank != quote => Ok(format!(
+    let places: Vec<usize> = quote.match_indices(&blank).map(|(at, _)| at).collect();
+    match places.get(nth).or(places.first()) {
+        Some(&at) if !blank.is_empty() && blank != quote => Ok(format!(
             "{}[{}]{}",
             &quote[..at],
             blank,
@@ -303,7 +307,7 @@ impl Workspace {
         };
         let (kind, question, answer, raw_cloze) = match (&mark.blank, draft) {
             (Some(blank), _) => {
-                let raw = cloze_of(&mark.quote, blank)?;
+                let raw = cloze_of(&mark.quote, blank, mark.nth.unwrap_or(0))?;
                 (CardKind::Cloze, String::new(), String::new(), Some(raw))
             }
             (None, Some(d)) if !d.question.trim().is_empty() && !d.answer.trim().is_empty() => {
@@ -384,9 +388,10 @@ mod tests {
 
     #[test]
     fn blanks_words_and_protects_brackets() {
-        assert_eq!(cloze_of("需求弹性[见图]大于1", "大于1").unwrap(), "需求弹性［见图］[大于1]");
-        assert!(cloze_of("需求弹性", "供给").is_err());
-        assert!(cloze_of("需求弹性", "需求弹性").is_err());
+        assert_eq!(cloze_of("需求弹性[见图]大于1", "大于1", 0).unwrap(), "需求弹性［见图］[大于1]");
+        assert_eq!(cloze_of("价格上升，需求不上升", "上升", 1).unwrap(), "价格上升，需求不[上升]");
+        assert!(cloze_of("需求弹性", "供给", 0).is_err());
+        assert!(cloze_of("需求弹性", "需求弹性", 0).is_err());
     }
 
     #[test]
@@ -403,6 +408,7 @@ mod tests {
             page: 28,
             quote: "当弹性大于1时，\n需求被认为是富有弹性的 --> 见图".into(),
             blank: blank.map(String::from),
+            nth: None,
             region: None,
         };
         let qa = ws.add_lecture_card(mark(None), Some(draft("弹性大于1叫什么？", "富有弹性"))).unwrap();

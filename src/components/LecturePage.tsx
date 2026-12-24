@@ -6,6 +6,7 @@ import {
   spanAt,
   spanBoxes,
   spanText,
+  timesBefore,
   type Box,
   type PageText,
   type Span,
@@ -17,6 +18,7 @@ export interface PageMark {
   key: string;
   quote: string;
   blank?: string;
+  nth?: number;
   region?: Region;
 }
 
@@ -24,6 +26,7 @@ export interface Picked {
   page: number;
   quote: string;
   blank?: string;
+  nth?: number;
   context: string;
 }
 
@@ -146,17 +149,20 @@ export const LecturePage = memo(function LecturePage({
     const r = box.current!.getBoundingClientRect();
     return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale];
   };
-  const picked = (span: Span, blank?: string): Picked => ({
+  const picked = (span: Span, hidden?: Span): Picked => ({
     page: number,
     quote: spanText(text!.glyphs, span),
-    blank,
+    ...(hidden && {
+      blank: spanText(text!.glyphs, hidden),
+      nth: timesBefore(spanText(text!.glyphs, { from: span.from, to: hidden.from }), spanText(text!.glyphs, hidden)),
+    }),
     context: text!.spans.map((s) => spanText(text!.glyphs, s)).join('\n'),
   });
 
   const placed = text
     ? marks.flatMap((m) => {
         const quote = m.region ? null : findQuote(text.glyphs, m.quote);
-        const blank = quote && m.blank ? findQuote(text.glyphs, m.blank, quote) : null;
+        const blank = quote && m.blank ? findQuote(text.glyphs, m.blank, quote, m.nth) : null;
         return quote ? [{ ...m, span: blank ?? quote, sentence: quote }] : [];
       })
     : [];
@@ -207,7 +213,7 @@ export const LecturePage = memo(function LecturePage({
       const mark = placed.find((m) => m.key === drag.key);
       if (!mark || (mark.span.from === drag.span.from && mark.span.to === drag.span.to)) return;
       const inside = drag.span.from >= mark.sentence.from && drag.span.to <= mark.sentence.to;
-      if (mark.blank && inside) onAdjust(mark.key, { ...picked(mark.sentence), blank: spanText(text!.glyphs, drag.span) });
+      if (mark.blank && inside) onAdjust(mark.key, picked(mark.sentence, drag.span));
       else onAdjust(mark.key, picked(drag.span));
       return;
     }
@@ -225,11 +231,10 @@ export const LecturePage = memo(function LecturePage({
     });
     if (chosen.to <= chosen.from) return;
     const span = spanAt(text!, chosen.from);
-    const word = spanText(text!.glyphs, chosen);
     if (span && chosen.to <= span.to) {
       const whole = trimSpan(text!, span);
       if (whole.from === chosen.from && whole.to === chosen.to) onTap(picked(span));
-      else onBlank(picked(span, word));
+      else onBlank(picked(span, chosen));
     } else onTap(picked(chosen));
   };
 

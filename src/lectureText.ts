@@ -548,8 +548,11 @@ export function spanAt({ glyphs, spans }: PageText, glyph: number): Span | null 
   return spans.find((s) => glyph >= s.from && glyph < s.to) ?? spans.find(introduced) ?? null;
 }
 
+/** How many times `word` comes before position `at`, so that the right one of several can be found again. */
+export const timesBefore = (text: string, word: string, at = text.length) => text.slice(0, at).split(word).length - 1;
+
 /** Find a saved quote again, ignoring how spaces and line breaks were written. */
-export function findQuote(glyphs: Glyph[], quote: string, within?: Span): Span | null {
+export function findQuote(glyphs: Glyph[], quote: string, within?: Span, nth = 0): Span | null {
   const bare = (s: string) => s.normalize('NFKC').replace(/[\s−-]+/g, '');
   const at: number[] = [];
   let text = '';
@@ -560,6 +563,11 @@ export function findQuote(glyphs: Glyph[], quote: string, within?: Span): Span |
     text += c;
   });
   const wanted = bare(quote);
-  const found = wanted ? text.indexOf(wanted) : -1;
+  let found = wanted ? text.indexOf(wanted) : -1;
+  for (let k = 0; k < nth; k++) {
+    const next = text.indexOf(wanted, found + wanted.length);
+    if (found < 0 || next < 0) break;
+    found = next;
+  }
   return found < 0 ? null : { from: at[found], to: at[found + wanted.length - 1] + 1 };
 }
