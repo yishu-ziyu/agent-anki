@@ -3024,3 +3024,8 @@ button.mini-face {
   margin: 6px 0 0;
   padding-left: 18px;
 }
+
+.tray-due {
+  align-self: flex-start;
+  margin: 4px 0 8px;
+}

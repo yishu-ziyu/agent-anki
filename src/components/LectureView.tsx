@@ -497,12 +497,12 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
         {items.length === 0 && doc && !round && (
           <p className="tray-empty">点一句，这里就多一张卡。<br />划几个字，就把那几个字挖空。<br />在图上拖个框，就把图剪下来。</p>
         )}
+        {round && <RoundEnd round={round} onAgain={(w) => begin(round.practice, w)} onMore={() => void makeCards(round)} />}
         {due > 0 && (
-          <button type="button" className="squish-btn tray-start" onClick={() => onReview(lecture!.title)}>
+          <button type="button" className={round ? 'recite-btn tray-due' : 'squish-btn tray-start'} onClick={() => onReview(lecture!.title)}>
             复习这 {due} 张
           </button>
         )}
-        {round && <RoundEnd round={round} onAgain={(w) => begin(round.practice, w)} onMore={() => void makeCards(round)} />}
         <div className="tray-list">
           {items.map((i) => (
             <TrayCard

@@ -66,9 +66,10 @@ export function Drill({ weight, steps, onCover, onWeight, onDone }: DrillProps) 
           return { span, state: k && state === 'now' ? 'hidden' : state };
         })
       ),
-      pictures: steps.flatMap((s, i) => {
-        const state = stateOf(i);
-        return s.picture ? [{ box: s.picture, state: state === 'now' ? 'hidden' : state }] : [];
+      // Two words of one sentence share its formula, which shows once both are answered.
+      pictures: [...new Set(steps.flatMap((s) => s.picture ?? []))].map((box) => {
+        const states = steps.flatMap((s, i) => (s.picture === box ? [stateOf(i)] : []));
+        return { box, state: states.some((s) => s === 'now' || s === 'hidden') ? 'hidden' : 'right' };
       }),
       questions: steps
         .map((s, i) => ({ ask: s.ask, state: stateOf(i), source: s.lines.map((l) => l.text).join(' ') }))
@@ -116,6 +117,18 @@ export function Drill({ weight, steps, onCover, onWeight, onDone }: DrillProps) 
     if (right !== null) go.current?.focus();
     else if (!answer && mic === 'off') box.current?.focus();
   }, [right, answer, mic, at]);
+
+  // Enter goes on wherever the focus is, so that a click on the page does not stop the round.
+  useEffect(() => {
+    if (right === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.repeat) return;
+      e.preventDefault();
+      next();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [right, next]);
 
   const hears = useRef(check);
   hears.current = check;
