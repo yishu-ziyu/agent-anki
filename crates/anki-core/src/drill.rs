@@ -228,15 +228,26 @@ fn on_page(page: &str, quote: &str) -> bool {
     pieces.peek().is_some() && pieces.all(|p| page.contains(&p))
 }
 
+/// "几个候选人" is answered by a sentence about 候选人, not by one that counts something else.
+fn counts_the_same(ask: &str, found: &str) -> bool {
+    let Some(at) = ["几", "多少"].iter().find_map(|w| ask.find(w).map(|at| at + w.len())) else { return true };
+    let mut rest = ask[at..].chars();
+    if !rest.next().is_some_and(|c| "个种家位名条类座项步".contains(c)) {
+        return true;
+    }
+    let thing: String = rest.take_while(|c| c.is_alphanumeric()).take(2).collect();
+    thing.chars().count() < 2 || found.contains(&thing)
+}
+
 /// Only questions whose answer was found again on the page. One the check skipped goes too:
 /// a wrong answer would be learnt by heart.
 fn backed(questions: Vec<DrillQuestion>, checks: &[AnswerCheck], page: &str) -> Vec<DrillQuestion> {
     questions
         .into_iter()
         .enumerate()
-        .filter(|(n, _)| {
+        .filter(|(n, q)| {
             let mut of = checks.iter().filter(|c| c.n == *n).peekable();
-            of.peek().is_some() && of.all(|c| c.fits && on_page(page, &c.found))
+            of.peek().is_some() && of.all(|c| c.fits && on_page(page, &c.found) && counts_the_same(&q.ask, &c.found))
         })
         .map(|(_, q)| q)
         .collect()
@@ -422,6 +433,9 @@ mod tests {
         .unwrap();
         let got = backed(vec![q("a"), q("b"), q("c"), q("d"), q("e")], &checks.checks, page);
         assert_eq!(got.iter().map(|q| q.ask.as_str()).collect::<Vec<_>>(), ["b"]);
+        assert!(!counts_the_same("纳什均衡里可以有几个候选人？", "存在多个纳什均衡"));
+        assert!(counts_the_same("一共有几种解释？", "概率的三种解释"));
+        assert!(counts_the_same("玩家有几家、生产什么？", "两家公司生产同一种产品"));
     }
 
     #[test]
