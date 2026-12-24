@@ -13,8 +13,9 @@ use crate::models::{
     SyncPreferenceItem,
 };
 use crate::scheduler::{apply_review, create_initial_schedule, replay_card_events};
+use crate::workspace::{find_desktop_root, IS_TRIAL};
 
-const KEYRING_SERVICE: &str = "com.agentanki.desktop";
+const KEYRING_SERVICE: &str = if IS_TRIAL { "com.agentanki.trial" } else { "com.agentanki.desktop" };
 const KEYRING_USER: &str = "kimi_code_api_key";
 const KEYRING_SYNC_USER: &str = "sync_bearer_token";
 
@@ -97,6 +98,24 @@ fn keychain_set_user(user: &str, secret: &str) -> bool {
         return true;
     }
     entry.set_password(secret.trim()).is_ok()
+}
+
+/// The installed app's AI settings, read without opening its database for writing.
+fn installed_ai_settings() -> HashMap<String, String> {
+    let read = || -> Option<HashMap<String, String>> {
+        let root = find_desktop_root(Path::new(&std::env::var("HOME").ok()?))?;
+        let conn = Connection::open_with_flags(
+            root.join("data").join("state.sqlite"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .ok()?;
+        let mut stmt = conn
+            .prepare("SELECT key, value FROM settings WHERE key IN ('kimiApiKeyFallback', 'kimiBaseUrl', 'kimiModel')")
+            .ok()?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
+        Some(rows.flatten().collect())
+    };
+    read().unwrap_or_default()
 }
 
 fn keychain_get() -> Option<String> {
@@ -1937,7 +1956,10 @@ impl StateDb {
     }
 
     pub fn get_settings(&self) -> CoreResult<AppSettingsInternal> {
-        let kv = self.get_kv()?;
+        let mut kv = self.get_kv()?;
+        if IS_TRIAL && !kv.contains_key("kimiApiKeyFallback") && keychain_get().is_none() {
+            kv.extend(installed_ai_settings());
+        }
         let (api_key, key_storage) = if let Some(kc) = keychain_get() {
             (kc, "系统钥匙串 (Keychain)".to_string())
         } else if let Some(db_key) = kv.get("kimiApiKeyFallback").filter(|s| !s.trim().is_empty()) {

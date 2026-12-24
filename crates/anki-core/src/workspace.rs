@@ -58,6 +58,10 @@ pub fn find_desktop_root(home: &Path) -> Option<PathBuf> {
         .find(|root| root.join("decks").is_dir())
 }
 
+/// A trial build sits next to the installed app: it has its own cards, takes no global shortcut,
+/// and only borrows the AI settings until it is given its own.
+pub const IS_TRIAL: bool = option_env!("AGENT_ANKI_TRIAL").is_some();
+
 pub struct Workspace {
     pub root_dir: PathBuf,
     pub decks_dir: PathBuf,

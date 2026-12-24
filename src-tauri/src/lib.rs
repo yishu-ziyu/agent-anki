@@ -18,7 +18,7 @@ use anki_core::{
     KimiTestResult, OcclusionMask, PluginSummary, PublicSettings, RawDeckPayload, ReviewRating,
     SaveRawResult, SearchHit, SettingsPatch, SplitCardInput, SplitCardResult, StoredMediaRef,
     StudyStatsPayload, SyncReport, TutorMessage, TutorResponse, UndoResult, Workspace,
-    WorkspaceOverview,
+    WorkspaceOverview, IS_TRIAL,
 };
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::Serialize;
@@ -82,7 +82,7 @@ fn resolve_workspace_root(app: &tauri::AppHandle) -> PathBuf {
         }
     }
     // Use the project folder on the Desktop when it holds decks, so the app shares cards with the CLI & external Agents
-    if let Ok(home) = std::env::var("HOME") {
+    if let Some(home) = std::env::var("HOME").ok().filter(|_| !IS_TRIAL) {
         if let Some(root) = find_desktop_root(Path::new(&home)) {
             return root;
         }
@@ -841,7 +841,7 @@ pub fn run() {
 
             // Global quick-capture shortcut on desktop (CmdOrCtrl + Shift + K)
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            {
+            if !IS_TRIAL {
                 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
                 let handle = app.handle().clone();
                 let _ = app.handle().plugin(
