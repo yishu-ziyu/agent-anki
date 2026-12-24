@@ -6,7 +6,7 @@ export type Op =
   | { k: 'text'; line: SetLine; x: number; y: number; para?: number }
   | { k: 'rect'; x: number; y: number; w: number; h: number; color: string }
   | { k: 'path'; x: number; y: number; points: [number, number][]; line?: string; thick: number; fill?: string }
-  | { k: 'image'; x: number; y: number; w: number; h: number; path: string; crop: number[]; turn: number; note: string };
+  | { k: 'image'; x: number; y: number; w: number; h: number; path: string; crop: number[]; turn: number; flip?: string; note: string };
 
 /** A piece of a formula. Its paint sits around a baseline at y = 0. */
 export interface MathBox {

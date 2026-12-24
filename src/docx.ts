@@ -4,6 +4,7 @@ import { fontFamily, measureWith, openOffice, paintLine, setLines, type Font, ty
 import { drawing, noteBox, oldDrawing, type Drawing } from './docxDraw.js';
 import { mathMaker, shiftOps, textOp, type MathBox, type Op } from './docxMath.js';
 import { attr, find, isOn, kid, kids, merge, num, plainSymbol, Styles, twips, val, writeNumber, type ParaStyle, type Props, type TableLook } from './docxStyle.js';
+import { readWmf } from './wmf.js';
 
 /** A font together with the marks that belong to it. One object per look, so equal looks compare equal. */
 interface Look extends Font {
@@ -28,6 +29,10 @@ interface Slab {
   /** Stay on the same page as the next one. */
   keep?: boolean;
   start?: 'page' | 'column';
+  /** An empty line that only ends a section. Dropped when it would need a page of its own. */
+  spare?: boolean;
+  /** Border above a table row, painted only when the row opens a page. */
+  lid?: Op[];
   notes?: Slab[];
   split?(room: number): [Slab, Slab] | null;
 }
@@ -196,7 +201,7 @@ class Layout {
       size: script ? size0 * 0.65 : size0,
       bold: isOn(props['b.val']),
       italic: isOn(props['i.val']),
-      color: colorOf(props['color.val']) ?? (back ? isDark(back) : story.dark) ? (colorOf(props['color.val']) ?? '#ffffff') : '#000000',
+      color: colorOf(props['color.val']) ?? ((back ? isDark(back) : story.dark) ? '#ffffff' : '#000000'),
       underline: isOn(props['u.val']),
       strike: isOn(props['strike.val']) || isOn(props['dstrike.val']),
       back,
@@ -229,7 +234,7 @@ class Layout {
   }
 
   private thing(box: MathBox & { tab?: boolean }, base: Look): Piece {
-    return this.piece(STAND_IN, { ...base, underline: !!box.tab && base.underline, strike: false, back: undefined, thing: box });
+    return this.piece(STAND_IN, { ...base, underline: !!box.tab && base.underline, strike: false, back: undefined, notes: undefined, thing: box });
   }
 
   private pictureThing(d: Drawing, base: Look, story: Story, width: number): Piece {
@@ -248,6 +253,12 @@ class Layout {
         op.w *= by;
         op.h *= by;
       } else if (op.k === 'path') op.points = op.points.map(([x, y]) => [x * by, y * by]);
+      else if (op.k === 'text')
+        op.line = {
+          size: op.line.size * by,
+          width: op.line.width * by,
+          pieces: op.line.pieces.map((p) => ({ ...p, x: p.x * by, width: p.width * by, shift: (p.shift ?? 0) * by, font: { ...p.font, size: p.font.size * by } })),
+        };
     }
   }
 
@@ -255,6 +266,13 @@ class Layout {
     return {
       styles: this.styles,
       links: story.links,
+      vector: (path: string, w: number, h: number) => {
+        try {
+          return /\.wmf$/i.test(path) ? readWmf(this.file.bytes(path), w, h, this.measure) : null;
+        } catch {
+          return null;
+        }
+      },
       story: (content: Element, width: number) => {
         const slabs = this.blocks(kids(content), width, { ...story, table: undefined, fields: [], inBody: false, inCell: true });
         const { h, at } = stack(slabs);
@@ -411,13 +429,11 @@ class Layout {
     const joined: Piece[] = [];
     for (const p of out) {
       const last = joined[joined.length - 1];
-      if (last && last.font === p.font && !/[\n\f\v]/.test(last.text + p.text)) last.text += p.text;
-      else {
-        // Word leaves a thin gap between Chinese and Latin text.
-        if (last && (HAN_END.test(last.text) ? /^[A-Za-z\d]/.test(p.text) : /[A-Za-z\d]$/.test(last.text) && HAN_START.test(p.text)))
-          joined.push(this.thing({ w: p.font.size * 0.2, asc: 0, desc: 0, ops: [], tab: false }, p.font as Look));
-        joined.push({ ...p });
-      }
+      // Word leaves a thin gap between Chinese and Latin text.
+      const gap = last && (HAN_END.test(last.text) ? /^[A-Za-z\d]/.test(p.text) : /[A-Za-z\d]$/.test(last.text) && HAN_START.test(p.text));
+      if (gap) joined.push(this.thing({ w: p.font.size * 0.2, asc: 0, desc: 0, ops: [] }, p.font as Look));
+      if (last && !gap && last.font === p.font && !/[\n\f\v]/.test(last.text + p.text)) last.text += p.text;
+      else joined.push({ ...p });
     }
     return joined;
   }
@@ -452,9 +468,9 @@ class Layout {
   }
 
   /** Stretch a line to the full width, opening it at spaces and between Chinese characters. */
-  private justify(line: SetLine, width: number): SetLine {
+  private justify(line: SetLine, width: number, always: boolean): SetLine {
     const spare = width - line.width;
-    if (spare <= 0.1 || spare > width * 0.3) return line;
+    if (spare <= 0.1 || (!always && spare > width * 0.3)) return line;
     const parts = line.pieces.flatMap((p) =>
       (p.font as Look).thing
         ? [{ ...p, grow: false }]
@@ -467,7 +483,7 @@ class Layout {
     );
     if (parts.length) parts[parts.length - 1].grow = false;
     const gaps = parts.filter((p) => p.grow).length;
-    if (!gaps || spare / gaps > line.size) return line;
+    if (!gaps || (!always && spare / gaps > line.size)) return line;
     let x = line.pieces[0].x;
     const natural = parts.reduce((s, p) => s + p.width, x);
     const add = (width - natural) / gaps;
@@ -524,20 +540,22 @@ class Layout {
 
     if (set.label && isOn(set.label.r['vanish.val'] ?? '0') === false) this.addLabel(set, pieces, story);
 
-    const jc = p['jc.val'] ?? 'left';
-    const id = ++this.paras;
+    const alone = kids(el).filter((c) => !/^(pPr|bookmark|proofErr)/.test(c.localName));
+    const display = alone.length > 0 && alone.every((c) => c.localName === 'oMathPara');
+    const jc = display ? (val(kid(alone[0], 'oMathParaPr', 'jc')) ?? 'center').replace('centerGroup', 'center') : (p['jc.val'] ?? 'left');
     const slabs: Slab[] = [];
     let start: Slab['start'] = isOn(p['pageBreakBefore.val']) ? 'page' : undefined;
     let part: Piece[] = [];
     const flush = (end: '' | '\n' | '\f' | '\v') => {
       const top = slabs.length === 0;
+      const reading = { id: ++this.paras };
       const indent = top ? first : 0;
       this.setTabs(part, stops, indent, left, room);
       const lines = part.length ? setLines(part, room, this.measure, indent) : [{ pieces: [], width: 0, size: 0 }];
       lines.forEach((line, i) => {
         const lastLine = i === lines.length - 1;
         const spread = (jc === 'both' && !lastLine) || jc === 'distribute';
-        const slab = this.lineSlab(spread ? this.justify(line, room) : line, { p, jc, left, room, id, story, mark: markProps });
+        const slab = this.lineSlab(spread ? this.justify(line, room, jc === 'distribute') : line, { p, jc, left, room, reading, story, mark: markProps });
         if (start) slab.start = start;
         start = undefined;
         slabs.push(slab);
@@ -576,14 +594,15 @@ class Layout {
 
   private addLabel(set: ParaStyle, pieces: Piece[], story: Story) {
     const { text, suffix, r } = set.label!;
-    const head = this.styled(text, r, story);
+    const solid = /^[●■◆]$/.test(text) ? { ...r, 'sz.val': String(num(r['sz.val'], 20) * 0.7) } : r;
+    const head = this.styled(text, solid, story);
     const look = this.look(r, false, story);
     if (text && suffix === 'tab') head.push(this.thing({ w: 0, asc: 0, desc: 0, ops: [], tab: true }, look));
     else if (text && suffix === 'space') head.push(this.piece(' ', look));
     pieces.unshift(...head);
   }
 
-  private lineSlab(line: SetLine, o: { p: Props; jc: string; left: number; room: number; id: number; story: Story; mark: Props }): Slab {
+  private lineSlab(line: SetLine, o: { p: Props; jc: string; left: number; room: number; reading: { id: number }; story: Story; mark: Props }): Slab {
     let natural = 0;
     let asc = 0;
     let desc = 0;
@@ -625,22 +644,32 @@ class Layout {
       const look = piece.font as Look;
       if (look.notes) notes.push(...look.notes);
       if (look.thing) {
+        // A wide tab puts things side by side, such as the choices of a question.
+        if (look.thing.tab && look.thing.w > look.size * 1.5) {
+          o.reading.id = ++this.paras;
+          run = null;
+        }
         if (!look.thing.ops.length) continue;
         run = null;
-        ops.push(...shiftOps(look.thing.ops, x + piece.x, base));
+        for (const op of shiftOps(look.thing.ops, x + piece.x, base)) {
+          if (op.k === 'text') op.para ??= o.reading.id;
+          ops.push(op);
+        }
         continue;
       }
       const y = base - look.shift;
-      if (look.back) ops.push({ k: 'rect', x: x + piece.x, y: y - look.size * 0.95, w: piece.width, h: look.size * 1.2, color: look.back });
+      if (look.back) {
+        run = null;
+        ops.push({ k: 'rect', x: x + piece.x, y: y - look.size * 0.95, w: piece.width, h: look.size * 1.2, color: look.back });
+      }
       if (!run) {
         run = { pieces: [], width: line.width, size: line.size };
-        ops.push({ k: 'text', line: run, x, y: base });
+        ops.push({ k: 'text', line: run, x, y: base, para: o.reading.id });
       }
       run.pieces.push(piece);
       if (look.strike) ops.push({ k: 'rect', x: x + piece.x, y: y - look.size * 0.32, w: piece.width, h: Math.max(0.5, look.size * 0.05), color: look.color });
       if (look.back || look.strike) run = null;
     }
-    for (const op of ops) if (op.k === 'text') op.para ??= o.id;
     return { h, ops, before: 0, after: 0, notes: notes.length ? notes : undefined };
   }
 
@@ -912,6 +941,11 @@ class Layout {
       }
       const slab = rowSlab(row, heights[row], parts);
       if (grid[row].some((c) => c.merge) || attr(kid(tr, 'trPr', 'trHeight'), 'hRule') === 'exact') slab.split = heights[row] > story.maxH ? slab.split : undefined;
+      slab.lid = (grid[row - 1] ?? []).flatMap((c): Op[] => {
+        const edge = edgeOf(c, 'bottom');
+        const x = edges[c.from];
+        return edge ? [{ k: 'rect', x, y: -edge.w / 2, w: edges[c.to] - x, h: edge.w, color: edge.color }] : [];
+      });
       return slab;
     });
     const heads = rows.findIndex((tr) => !(kid(tr, 'trPr', 'tblHeader') && isOn(val(kid(tr, 'trPr', 'tblHeader')) ?? '1')));
@@ -1083,6 +1117,7 @@ class Layout {
           this.repeatHead(parts[1]);
           continue;
         }
+        if (slab.spare) continue;
         if (this.last) {
           this.nextColumn();
           this.repeatHead(slab);
@@ -1103,6 +1138,7 @@ class Layout {
 
   private put(slab: Slab, y: number) {
     const page = this.page;
+    if (slab.lid && !this.last) slab.ops.push(...slab.lid);
     page.ops.push(...shiftOps(slab.ops, page.section.columns[this.col].x, y));
     if (slab.notes) {
       page.notesH += stack(slab.notes).h + (page.notes.length ? 0 : 10);
@@ -1245,6 +1281,7 @@ class Layout {
           this.hanging.length = 0;
         }
       }
+      if (kid(el, 'pPr', 'sectPr') && slabs.length === 1 && !slabs[0].ops.length && !slabs[0].start) slabs[0].spare = true;
       tail = slabs[slabs.length - 1];
       this.place(slabs);
       prev = el;
@@ -1342,6 +1379,7 @@ function paint(ctx: CanvasRenderingContext2D, ops: Op[], images: Map<string, Ima
       ctx.translate(op.x + op.w / 2, op.y + op.h / 2);
       if (image) {
         ctx.rotate(op.turn);
+        ctx.scale(op.flip?.includes('h') ? -1 : 1, op.flip?.includes('v') ? -1 : 1);
         const [l, t, r, b] = op.crop;
         ctx.drawImage(image, l * image.width, t * image.height, (1 - l - r) * image.width, (1 - t - b) * image.height, -op.w / 2, -op.h / 2, op.w, op.h);
       } else {
@@ -1369,7 +1407,7 @@ function readOps(ops: Op[]): PageText {
   let lines = 0;
   const flush = () => {
     if (!runs.length) return;
-    const { glyphs, spans } = readPage(runs, glyphWidth);
+    const { glyphs, spans } = readPage(runs, glyphWidth, true);
     const at = out.glyphs.length;
     let most = -1;
     for (const g of glyphs) {

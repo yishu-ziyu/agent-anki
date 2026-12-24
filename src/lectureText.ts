@@ -230,9 +230,11 @@ function cutSentences(glyphs: Glyph[], from: number, to: number): Span[] {
   return out;
 }
 
+/** `whole` says that the runs are known to be one paragraph, so its lines always join. */
 export function readPage(
   runs: TextRun[],
-  widthOf: (c: string) => number = roughWidth
+  widthOf: (c: string) => number = roughWidth,
+  whole = false
 ): PageText {
   const { glyphs, lines } = toLines(runs, widthOf);
   const spans: Span[] = [];
@@ -242,7 +244,7 @@ export function readPage(
     para = [];
   };
   for (const line of lines) {
-    if (para.length && !continues(glyphs, lines, para, line)) flush();
+    if (para.length && !whole && !continues(glyphs, lines, para, line)) flush();
     para.push(line);
   }
   flush();

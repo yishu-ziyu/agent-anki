@@ -19,6 +19,8 @@ export interface Drawing {
 export interface DrawContext {
   styles: Styles;
   links: Map<string, string>;
+  /** The paint of an old Windows drawing, or null when it holds more than text and lines. */
+  vector(path: string, w: number, h: number): Op[] | null;
   /** Lay out the text of a text box; returns its paint and height. */
   story(content: Element, width: number): { ops: Op[]; h: number };
 }
@@ -71,12 +73,17 @@ function segment(w: number, h: number, flipX: boolean, flipY: boolean, color: st
   return ops;
 }
 
-function picture(el: Element, w: number, h: number, ctx: DrawContext): Op {
+function picture(el: Element, w: number, h: number, ctx: DrawContext): Op[] {
   const blip = find(el, 'blip');
   const path = ctx.links.get(attr(blip, 'embed') ?? attr(blip, 'link') ?? '') ?? '';
+  const vector = ctx.vector(path, w, h);
+  if (vector) return vector;
   const rect = find(el, 'srcRect');
   const crop = ['l', 't', 'r', 'b'].map((side) => num(attr(rect, side)) / 100000);
-  return { ...noteBox(w, h, '图片'), k: 'image', path, crop, turn: (num(attr(find(el, 'xfrm'), 'rot')) / 60000) * (Math.PI / 180) } as Op;
+  const xfrm = kid(el, 'spPr', 'xfrm');
+  const turn = (num(attr(xfrm, 'rot')) / 60000) * (Math.PI / 180);
+  const flip = (isOn(attr(xfrm, 'flipH')) ? 'h' : '') + (isOn(attr(xfrm, 'flipV')) ? 'v' : '');
+  return [{ ...noteBox(w, h, '图片'), path, crop, turn, flip } as Op];
 }
 
 function shape(el: Element, w: number, h: number, ctx: DrawContext): Op[] {
@@ -101,6 +108,14 @@ function shape(el: Element, w: number, h: number, ctx: DrawContext): Op[] {
     const points = outline(kind, w, h);
     ops.push({ k: 'path', x: 0, y: 0, points: [...points, points[0]], line, thick, fill });
   }
+  const turn = (num(attr(xfrm, 'rot')) / 60000) * (Math.PI / 180);
+  if (turn)
+    for (const op of ops)
+      if (op.k === 'path')
+        op.points = op.points.map(([x, y]) => [
+          w / 2 + (x - w / 2) * Math.cos(turn) - (y - h / 2) * Math.sin(turn),
+          h / 2 + (x - w / 2) * Math.sin(turn) + (y - h / 2) * Math.cos(turn),
+        ]);
   const content = kid(el, 'txbx', 'txbxContent');
   if (content) ops.push(...boxText(content, w, h, ctx, kid(el, 'bodyPr')));
   return ops;
@@ -136,7 +151,7 @@ function group(el: Element, w: number, h: number, ctx: DrawContext): Op[] {
 
 function content(el: Element, w: number, h: number, ctx: DrawContext): Op[] {
   try {
-    if (el.localName === 'pic') return [picture(el, w, h, ctx)];
+    if (el.localName === 'pic') return picture(el, w, h, ctx);
     if (el.localName === 'wsp' || el.localName === 'cxnSp') return shape(el, w, h, ctx);
     if (/^(wgp|grpSp|wpc)$/.test(el.localName)) return group(el, w, h, ctx);
   } catch {
@@ -200,7 +215,7 @@ export function oldDrawing(el: Element, ctx: DrawContext): Drawing | undefined {
     const image = kid(s, 'imagedata');
     if (image) {
       const path = ctx.links.get(attr(image, 'id') ?? '') ?? '';
-      return [{ ...noteBox(w, h, note), path } as Op];
+      return ctx.vector(path, w, h) ?? [{ ...noteBox(w, h, note), path } as Op];
     }
     const stroked = !/^f/.test(attr(s, 'stroked') ?? 't');
     const filled = !/^f/.test(attr(s, 'filled') ?? 't');
