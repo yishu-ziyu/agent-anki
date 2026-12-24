@@ -142,7 +142,7 @@ export const ipc = {
   pickLecture: async () => {
     const selected = await openDialog({
       multiple: false,
-      filters: [{ name: '讲义', extensions: LECTURE_TYPES }],
+      filters: [{ name: '讲义', extensions: [...LECTURE_TYPES, 'ppt'] }],
     });
     return typeof selected === 'string' ? ipc.importLecture(selected) : null;
   },

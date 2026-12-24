@@ -15,7 +15,7 @@ use crate::models::{
 use crate::workspace::Workspace;
 
 /// File types a lecture can be, with the bytes each one starts with.
-const LECTURE_TYPES: [(&str, &[u8]); 1] = [("pdf", b"%PDF-")];
+const LECTURE_TYPES: [(&str, &[u8]); 2] = [("pdf", b"%PDF-"), ("pptx", b"PK\x03\x04")];
 const CONTEXT_CHARS: usize = 1500;
 const QUESTION_CHARS: usize = 80;
 const ANSWER_CHARS: usize = 120;
@@ -69,6 +69,14 @@ fn one_line(s: &str) -> String {
 fn type_of(file: &str) -> Option<(&'static str, &'static [u8])> {
     let ext = Path::new(file).extension()?.to_str()?.to_lowercase();
     LECTURE_TYPES.into_iter().find(|(name, _)| *name == ext)
+}
+
+fn unknown_type(file: &str) -> &'static str {
+    let ext = Path::new(file).extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+    match ext.as_str() {
+        "ppt" | "pps" => "这是旧版 PPT 文件，暂时打不开。请用 PowerPoint 或 WPS 打开它，另存为 .pptx，再拖进来。",
+        _ => "还不认识这种文件。",
+    }
 }
 
 fn title_of(file: &str) -> String {
@@ -184,7 +192,7 @@ impl Workspace {
             .ok_or_else(|| CoreError::Validation("读不到这个文件名。".into()))?;
         let bytes = fs::read(source)?;
         let (ext, magic) =
-            type_of(name).ok_or_else(|| CoreError::Validation("还不认识这种文件。".into()))?;
+            type_of(name).ok_or_else(|| CoreError::Validation(unknown_type(name).into()))?;
         if !bytes.starts_with(magic) {
             return Err(CoreError::Validation("这个文件打不开，内容和后缀对不上。".into()));
         }
@@ -371,6 +379,18 @@ mod tests {
         ws.delete_card(&qa.card.id).unwrap();
         let left = ws.get_cards(Some(&qa.card.deck_id), "all").unwrap();
         assert_eq!(left.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn takes_pptx_and_explains_what_to_do_with_old_ppt() {
+        let (ws, root) = temp_ws();
+        let new = root.join("第四章.pptx");
+        fs::write(&new, b"PK\x03\x04...").unwrap();
+        assert_eq!(ws.import_lecture(&new).unwrap().title, "第四章");
+        let old = root.join("第四章.PPT");
+        fs::write(&old, b"\xd0\xcf\x11\xe0").unwrap();
+        assert!(ws.import_lecture(&old).unwrap_err().to_string().contains("另存为 .pptx"));
         fs::remove_dir_all(root).unwrap();
     }
 
