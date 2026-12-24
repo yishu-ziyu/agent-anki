@@ -10,7 +10,7 @@ use crate::plugins::ResolvedProfile;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardCritique {
-    #[serde(default)]
+    /// Without a default: a reply that leaves it out is unfinished, not a pass.
     pub has_issue: bool,
     #[serde(default)]
     pub comment: String,
@@ -54,14 +54,17 @@ pub async fn critique_covered_sentence(
         .ok_or_else(|| CoreError::External("没有读懂 AI 的回复。".into()))?;
     let critique: CardCritique = serde_json::from_value(value)
         .map_err(|_| CoreError::External("没有读懂 AI 的回复。".into()))?;
-    Ok(tidy(critique, existing))
+    tidy(critique, existing)
 }
 
-/// Drops an empty remark, and a suggested card that breaks our own card rules.
-fn tidy(mut c: CardCritique, existing: &[DeckCard]) -> CardCritique {
+/// Drops a suggested card that breaks our own card rules.
+fn tidy(mut c: CardCritique, existing: &[DeckCard]) -> CoreResult<CardCritique> {
     c.comment = c.comment.trim().to_string();
-    if !c.has_issue || c.comment.is_empty() {
-        return CardCritique::default();
+    if !c.has_issue {
+        return Ok(CardCritique::default());
+    }
+    if c.comment.is_empty() {
+        return Err(CoreError::External("AI 说有问题，但没说是什么。".into()));
     }
     let candidate = CandidateCard {
         kind: CardKind::Qa,
@@ -86,7 +89,7 @@ fn tidy(mut c: CardCritique, existing: &[DeckCard]) -> CardCritique {
         c.question = candidate.question;
         c.answer = candidate.answer;
     }
-    c
+    Ok(c)
 }
 
 #[cfg(test)]
@@ -103,13 +106,16 @@ mod tests {
                 answer: "x".into(),
             },
             &[],
-        );
+        )
+        .unwrap();
         assert!(c.has_issue && c.question.is_empty() && c.answer.is_empty());
     }
 
     #[test]
-    fn passes_a_card_without_a_stated_reason() {
-        let c = tidy(CardCritique { has_issue: true, ..Default::default() }, &[]);
-        assert!(!c.has_issue);
+    fn an_unfinished_reply_is_not_a_pass() {
+        let read = |raw: &str| serde_json::from_str::<CardCritique>(raw).map_err(|_| ()).and_then(|c| tidy(c, &[]).map_err(|_| ()));
+        assert!(read(r#"{"guesses":["上升","下跌"]}"#).is_err());
+        assert!(read(r#"{"hasIssue":true}"#).is_err());
+        assert!(!read(r#"{"guesses":["下跌"],"hasIssue":false}"#).unwrap().has_issue);
     }
 }
