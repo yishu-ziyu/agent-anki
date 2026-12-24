@@ -20,7 +20,7 @@ const ASK_WIDTH: usize = 60;
 const ANSWER_WIDTH: usize = 160;
 const SAID_CHARS: usize = 1500;
 /// Raise it when the instructions change, so that saved plans are made again.
-const PLAN_VERSION: u32 = 3;
+const PLAN_VERSION: u32 = 4;
 
 const TEACHING: &str = "讲解";
 fn teaching() -> String {
@@ -206,6 +206,67 @@ fn check_plan(plan: DrillPlan, lines: &[String], page: &str) -> DrillPlan {
     DrillPlan { kind: plan.kind, points, questions }
 }
 
+#[derive(Debug, Deserialize)]
+struct AnswerCheck {
+    n: usize,
+    /// The words of the page that answer the question, found without going by the drafted answer.
+    #[serde(default)]
+    found: String,
+    #[serde(default)]
+    fits: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct AnswerChecks {
+    checks: Vec<AnswerCheck>,
+}
+
+/// Whether the page really says this, piece by piece: a quote may run over several lines.
+fn on_page(page: &str, quote: &str) -> bool {
+    let page = bare(page);
+    let mut pieces = quote.split(|c: char| "\n，。；;！？…".contains(c)).map(bare).filter(|p| !p.is_empty()).peekable();
+    pieces.peek().is_some() && pieces.all(|p| page.contains(&p))
+}
+
+/// Only questions whose answer was found again on the page. One the check skipped goes too:
+/// a wrong answer would be learnt by heart.
+fn backed(questions: Vec<DrillQuestion>, checks: &[AnswerCheck], page: &str) -> Vec<DrillQuestion> {
+    questions
+        .into_iter()
+        .enumerate()
+        .filter(|(n, _)| {
+            let mut of = checks.iter().filter(|c| c.n == *n).peekable();
+            of.peek().is_some() && of.all(|c| c.fits && on_page(page, &c.found))
+        })
+        .map(|(_, q)| q)
+        .collect()
+}
+
+/// Ask again, apart from the drafting, what the page answers to each question.
+async fn check_answers(
+    settings: &AppSettingsInternal,
+    questions: &[DrillQuestion],
+    page: &str,
+) -> CoreResult<Vec<AnswerCheck>> {
+    let system = include_str!("../prompts/drill-check.txt");
+    let asked: Vec<_> = questions
+        .iter()
+        .enumerate()
+        .map(|(n, q)| json!({ "n": n, "ask": q.ask, "answer": q.answer }))
+        .collect();
+    let user = json!({ "page": page, "questions": asked }).to_string();
+    let reply = call_kimi_quick(
+        settings,
+        &[("system".into(), system.into()), ("user".into(), user)],
+        2000,
+    )
+    .await?;
+    extract_json_value(&reply.content)
+        .and_then(|v| serde_json::from_value(v).ok())
+        .map(|c: AnswerChecks| c.checks)
+        .ok_or_else(|| CoreError::External("AI 没有按格式回答。".into()))
+}
+
 async fn make_plan(
     settings: &AppSettingsInternal,
     lines: &[String],
@@ -231,7 +292,13 @@ async fn make_plan(
     if plan.kind != TEACHING {
         return Ok(DrillPlan { kind: plan.kind, ..DrillPlan::default() });
     }
-    Ok(check_plan(plan, lines, &[lines, others].concat().join("\n")))
+    let page = [lines, others].concat().join("\n");
+    let mut plan = check_plan(plan, lines, &page);
+    if !plan.questions.is_empty() {
+        let checks = check_answers(settings, &plan.questions, &page).await?;
+        plan.questions = backed(plan.questions, &checks, &page);
+    }
+    Ok(plan)
 }
 
 async fn judge(
@@ -340,6 +407,21 @@ mod tests {
         assert_eq!(got.points[1].words, ["富有弹性"]);
         assert_eq!(got.points[1].keep, "弹性大于1，");
         assert_eq!(got.questions.len(), 1);
+    }
+
+    #[test]
+    fn asks_only_what_the_page_answers() {
+        let page = "存在多个纳什均衡\n当有奇数个选民，并且候选人位于正中间时";
+        let q = |ask: &str| DrillQuestion { ask: ask.into(), answer: "略".into(), lines: vec![0], key: String::new() };
+        let checks: AnswerChecks = serde_json::from_str(
+            r#"{"checks":[{"n":0,"wants":"候选人的人数","found":"","fits":true},
+            {"n":1,"found":"当有奇数个选民，并且候选人位于正中间时","fits":true},
+            {"n":2,"found":"存在多个纳什均衡","fits":false},
+            {"n":3,"found":"候选人有两个","fits":true}]}"#,
+        )
+        .unwrap();
+        let got = backed(vec![q("a"), q("b"), q("c"), q("d"), q("e")], &checks.checks, page);
+        assert_eq!(got.iter().map(|q| q.ask.as_str()).collect::<Vec<_>>(), ["b"]);
     }
 
     #[test]
