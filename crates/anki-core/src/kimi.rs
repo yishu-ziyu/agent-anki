@@ -58,6 +58,25 @@ pub async fn call_kimi_reply(
     temperature: f32,
     max_tokens: u32,
 ) -> CoreResult<LlmReply> {
+    call_kimi(settings, messages, temperature, max_tokens, false).await
+}
+
+/// For short judgements while the learner waits: the coding models answer without thinking first.
+pub async fn call_kimi_quick(
+    settings: &AppSettingsInternal,
+    messages: &[(String, String)],
+    max_tokens: u32,
+) -> CoreResult<LlmReply> {
+    call_kimi(settings, messages, 0.2, max_tokens, true).await
+}
+
+async fn call_kimi(
+    settings: &AppSettingsInternal,
+    messages: &[(String, String)],
+    temperature: f32,
+    max_tokens: u32,
+    quick: bool,
+) -> CoreResult<LlmReply> {
     if settings.kimi_api_key.trim().is_empty() {
         return Err(CoreError::Validation(
             "尚未填写 Kimi Code 套餐密钥，请先到左侧「设置 · Kimi Code」中填入 API Key。".into(),
@@ -73,7 +92,13 @@ pub async fn call_kimi_reply(
     let is_kimi_coding = base.contains("api.kimi.com/coding")
         || model.starts_with("kimi-for-coding")
         || model.starts_with("k3");
-    let effective_temp = if is_kimi_coding { 1.0 } else { temperature };
+    let no_thinking = quick && is_kimi_coding;
+    // The service refuses any other temperature for these models.
+    let effective_temp = match (is_kimi_coding, no_thinking) {
+        (true, true) => 0.6,
+        (true, false) => 1.0,
+        _ => temperature,
+    };
     let effective_max_tokens = if is_kimi_coding {
         max_tokens.max(1536)
     } else {
@@ -112,6 +137,9 @@ pub async fn call_kimi_reply(
         });
         if !system_text.is_empty() {
             payload["system"] = json!(system_text);
+        }
+        if no_thinking {
+            payload["thinking"] = json!({ "type": "disabled" });
         }
 
         let res = client
@@ -167,12 +195,15 @@ pub async fn call_kimi_reply(
         .iter()
         .map(|(r, c)| json!({ "role": r, "content": c }))
         .collect();
-    let payload = json!({
+    let mut payload = json!({
         "model": model,
         "temperature": effective_temp,
         "max_tokens": effective_max_tokens,
         "messages": msgs_json,
     });
+    if no_thinking {
+        payload["thinking"] = json!({ "type": "disabled" });
+    }
 
     let res = client
         .post(format!("{}/chat/completions", base))

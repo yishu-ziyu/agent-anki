@@ -21,6 +21,8 @@ export interface RecitalResult {
   missed: Line[];
   /** How many of the missed ones were said the wrong way round. */
   wrong: number;
+  /** How many were said only after a character was shown. */
+  helped: number;
 }
 
 interface RecitalProps {
@@ -211,7 +213,11 @@ export function Recital({ recital, hasKimiKey, onCover, onDone, onToast }: Recit
         onToast('AI 没有回话，这次只按原话对照。换了说法的句子可能算成漏了。', true);
       }
     }
-    onDone({ missed: lines.filter((_, i) => !s.lines[i].said || s.lines[i].shown > 0), wrong });
+    onDone({
+      missed: lines.filter((_, i) => !s.lines[i].said || s.lines[i].shown > 0),
+      wrong,
+      helped: s.lines.filter((l) => l.said && l.shown > 0).length,
+    });
   };
 
   return (

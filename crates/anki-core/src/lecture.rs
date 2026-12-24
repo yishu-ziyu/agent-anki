@@ -6,7 +6,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::kimi::{call_kimi_reply, extract_json_value};
+use crate::kimi::{call_kimi_quick, call_kimi_reply, extract_json_value};
 use crate::markdown::{append_cards_to_deck, NewCardInput};
 use crate::models::{
     AppSettingsInternal, CardKind, CardMeta, CardWithState, CoreError, CoreResult,
@@ -252,10 +252,9 @@ pub async fn judge_recital(
         .collect();
     let said: String = said.chars().take(SAID_CHARS).collect();
     let user = json!({ "lines": numbered, "said": said }).to_string();
-    let reply = call_kimi_reply(
+    let reply = call_kimi_quick(
         settings,
         &[("system".into(), system.into()), ("user".into(), user)],
-        0.0,
         (lines.len() as u32 * 90).clamp(400, 4000),
     )
     .await?;

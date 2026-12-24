@@ -500,10 +500,11 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
 
 const NONE: Item[] = [];
 
-function summary({ page, total, missed, wrong, had, made, left }: Recited) {
+function summary({ page, total, missed, wrong, helped, had, made, left }: Recited) {
   if (!missed.length) return `第 ${page} 页 ${total} 句，都背出来了。`;
+  const why = [wrong && `${wrong} 句说反或说错了`, helped && `${helped} 句看了字才想起来`].filter(Boolean).join('，');
   return [
-    `第 ${page} 页 ${total} 句，漏了 ${missed.length} 句${wrong ? `，其中 ${wrong} 句说反了或说错了` : ''}。`,
+    `第 ${page} 页 ${total} 句，漏了 ${missed.length} 句${why && `，其中 ${why}`}。`,
     had && `${had} 句本来就有卡。`,
     made && (left.length ? `先做 ${made} 张，剩下的在讲义上标了黄。` : `做成 ${made} 张卡。`),
   ]
