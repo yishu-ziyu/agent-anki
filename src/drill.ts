@@ -80,7 +80,13 @@ function wordSteps(plan: DrillPlan, { lines, text, pictures }: Page): Step[] {
         const same = everywhere(text, word).filter((s) => s.from !== own.from);
         const here = same.filter((s) => inside(s, line.span));
         if (here.length && turnsIt(word)) continue;
-        const others = isTerm(word) ? same : here;
+        const others = [...(isTerm(word) ? same : here)];
+        // A title "纳什均衡" gives "纳什均衡点" away.
+        const near = text.spans.filter((s) => {
+          const said = bare(glyphsText(text.glyphs, s));
+          return !overlap(s, line.span) && said.length > 2 && said.length >= bare(word).length * 0.6 && said.length < bare(word).length && bare(word).includes(said);
+        });
+        others.push(...near.filter((s) => !others.some((o) => overlap(o, s))));
         if (others.length > ELSEWHERE) continue;
         steps.push({
           lines: [line],

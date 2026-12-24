@@ -97,7 +97,8 @@ fn width(s: &str) -> usize {
 /// The piece as it stands in the line, or nothing when the AI changed even one character.
 fn piece(line: &str, wanted: &str) -> Option<String> {
     let wanted = one_line(wanted);
-    let wanted = wanted.trim_matches(|c: char| !c.is_alphanumeric() && !"%％)）]】”\"".contains(c));
+    // Signs and brackets stay: "−|x − y|" without its minus is another formula.
+    let wanted = wanted.trim_matches(|c: char| c.is_whitespace() || "，。；：、！？,.;:!?“”‘’\"'「」".contains(c));
     (!wanted.is_empty() && line.contains(wanted)).then(|| wanted.to_string())
 }
 
@@ -150,7 +151,11 @@ fn check_plan(plan: DrillPlan, lines: &[String], page: &str) -> DrillPlan {
                 && line.split_once(w.as_str()).is_some_and(|(before, _)| {
                     before.trim_end().strip_suffix('=').is_some_and(|b| b.trim_end().ends_with(|c: char| c.is_ascii_digit() || c == ')'))
                 });
-            let fits = !label && !worked_out && w.chars().count() <= WORD_CHARS && size(&w) * 2 <= size(&line);
+            // One letter or "min" out of a formula says nothing by itself.
+            let symbol = w.is_ascii()
+                && !w.contains(|c: char| c.is_ascii_digit())
+                && (size(&w) <= 1 || ["min", "max", "log", "ln", "exp", "lim"].contains(&w.as_str()));
+            let fits = !label && !symbol && !worked_out && w.chars().count() <= WORD_CHARS && size(&w) * 2 <= size(&line);
             if fits && !words.iter().any(|o| o.contains(&w) || w.contains(o.as_str())) {
                 words.push(w);
             }
@@ -189,6 +194,7 @@ fn check_plan(plan: DrillPlan, lines: &[String], page: &str) -> DrillPlan {
             !ask.is_empty()
                 && !answer.is_empty()
                 && !q.lines.is_empty()
+                && !["这一页", "这页", "这道题", "这一条"].iter().any(|w| q.ask.contains(w))
                 && width(&q.ask) <= ASK_WIDTH
                 && width(&q.answer) <= ANSWER_WIDTH
                 && !(size(&q.answer) >= 3 && ask.contains(&answer))

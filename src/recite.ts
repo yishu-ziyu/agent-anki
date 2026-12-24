@@ -8,8 +8,9 @@ export interface Line {
 
 const LETTER = /[\p{L}\p{N}]/u;
 const HEADING = /^\d+(?:\.\d+)+\s|[:：]$|[(（]\d+\/\d+[)）]$/;
-/** A piece of a formula, or a question the page puts to its reader. */
-const NOT_SAID = /^[=≈<>≤≥+*/−-]|^[^:：]*[?？]$/;
+/** A piece of a formula, or something the page asks its reader to answer or do. */
+const NOT_SAID =
+  /^[=≈<>≤≥+*/−-]|^[^:：]*[?？]$|^(?:请(?!注意)|用一段话|试(?:述|说明|分析|比较|证明|求|计算)|(?:思考|讨论|练习|作业)(?:题|[:：\s]))|[，,]则$/;
 const size = (s: string) =>
   Array.from(s.matchAll(/[\u3400-\u9fff]|[\p{L}\p{N}]+/gu)).reduce((n, [w]) => n + (CJK.test(w) ? 1 : 2), 0);
 
