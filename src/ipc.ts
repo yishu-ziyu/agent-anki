@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { LECTURE_TYPES } from './lectureDoc.js';
+import { LECTURE_TYPES, OLD_LECTURE_TYPES } from './lectureDoc.js';
 import type {
   AnkiConnectStatus,
   AnkiImportResult,
@@ -142,7 +142,7 @@ export const ipc = {
   pickLecture: async () => {
     const selected = await openDialog({
       multiple: false,
-      filters: [{ name: '讲义', extensions: [...LECTURE_TYPES, 'ppt'] }],
+      filters: [{ name: '讲义', extensions: [...LECTURE_TYPES, ...OLD_LECTURE_TYPES] }],
     });
     return typeof selected === 'string' ? ipc.importLecture(selected) : null;
   },

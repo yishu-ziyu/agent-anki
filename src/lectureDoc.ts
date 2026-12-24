@@ -22,9 +22,12 @@ type Opener = (bytes: ArrayBuffer) => Promise<LectureDoc>;
 const OPENERS: Record<string, () => Promise<Opener>> = {
   pdf: async () => (await import('./pdf.js')).openPdf,
   pptx: async () => (await import('./pptx.js')).openPptx,
+  docx: async () => (await import('./docx.js')).openDocx,
 };
 
 export const LECTURE_TYPES = Object.keys(OPENERS);
+/** Can be picked, so that the person is told how to convert them instead of finding them greyed out. */
+export const OLD_LECTURE_TYPES = ['ppt', 'pps', 'doc'];
 
 export async function openLecture(file: string, bytes: ArrayBuffer): Promise<LectureDoc> {
   const load = OPENERS[file.split('.').pop()?.toLowerCase() ?? ''];
