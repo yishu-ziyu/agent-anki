@@ -3281,3 +3281,40 @@ button.mini-face {
 .page-practice small, .page-practice header { color: var(--fg-soft); font-size: 13px; }
 .page-practice img { max-height: 40vh; object-fit: contain; }
 .lecture-bar .recite-btn { flex-shrink: 0; }
+
+/* Question and answer share one media toolbar. */
+.page-wrap.make { padding-top: clamp(48px, 8vh, 80px); }
+.page-wrap.make:has(.make-back) { padding-top: 90px; }
+.question-form .page-title { margin-bottom: 28px; }
+.question-face + .question-face { margin-top: 20px; }
+.question-face label { display: block; font-size: 14px; font-weight: 550; margin-bottom: 9px; }
+.face-editor { border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); }
+.face-editor:focus-within { border-color: var(--fg-soft); }
+.face-editor textarea {
+  display: block; width: 100%; min-height: 90px; resize: vertical; padding: 14px 16px;
+  font: 16px/1.65 var(--sans); border: 0; color: var(--fg); background: transparent; outline: none;
+}
+.face-editor textarea::placeholder { color: var(--muted-fg); }
+.face-media { display: inline-flex; align-items: flex-start; margin: 0 0 10px 12px; max-width: 94%; }
+.face-media img { max-width: 80%; max-height: 96px; border-radius: 6px; }
+.face-media audio { max-width: 78%; }
+.face-tools, .question-form footer { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.face-tools { margin: 10px -7px 14px; }
+.face-tools button {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px; background: transparent;
+  color: var(--fg-soft); border: 0; border-radius: var(--r-sm); font-size: 14px; cursor: pointer;
+}
+.face-tools button:hover { background: var(--well); color: var(--fg); }
+.face-tools small { margin: 0 8px 0 auto; font-size: 12px; color: var(--muted-fg); }
+.question-form footer { justify-content: space-between; margin-top: 12px; padding-top: 20px; border-top: 1px solid var(--border); }
+.question-form .make-deck { margin: 0; max-width: calc(100% - 100px); white-space: nowrap; }
+.question-form .make-deck select { min-width: 0; text-overflow: ellipsis; }
+.question-form .squish-btn { min-width: 88px; height: 38px; }
+@media (max-width: 520px), (max-height: 680px) {
+  .page-wrap.make { padding-top: 18px; }
+  .question-form .page-title { margin-bottom: 16px; }
+  .face-editor textarea { padding: 10px 12px; font-size: 15px; min-height: 72px; }
+  .face-tools { gap: 2px; }
+  .face-tools small { display: none; }
+  .question-form footer { padding-top: 12px; }
+}

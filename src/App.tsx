@@ -30,7 +30,7 @@ import {
   type CjkFontName,
   type ThemeMode,
 } from './components/SettingsView.js';
-import { QuickCaptureSheet, SearchSpotlight } from './components/Overlays.js';
+import { SearchSpotlight } from './components/Overlays.js';
 
 type ReviewRoute = {
   kind: 'review';
@@ -58,8 +58,6 @@ export default function App() {
   const [importingAnki, setImportingAnki] = useState(false);
   const [toast, setToast] = useState<{ msg: string; isErr?: boolean } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [captureOpen, setCaptureOpen] = useState(false);
-  const [captureDeck, setCaptureDeck] = useState('inbox');
   const [refreshToken, setRefreshToken] = useState(0);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('aa:sidebar') === '1');
   // Reviewing starts with the rail folded so only the card is in sight.
@@ -163,7 +161,6 @@ export default function App() {
         toggleSidebar();
       } else if (e.key === 'Escape') {
         setSearchOpen(false);
-        setCaptureOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -460,10 +457,6 @@ export default function App() {
                 hasKimiKey={overview.hasKimiKey}
                 decks={overview.decks}
                 onBackToReview={route.paused && (() => setRoute(route.paused!))}
-                onOpenForm={(deckId) => {
-                  setCaptureDeck(deckId);
-                  setCaptureOpen(true);
-                }}
                 onDataChanged={refresh}
                 onToast={showToast}
               />
@@ -552,7 +545,7 @@ export default function App() {
           <Inbox size={18} />
           <span>{overview.hasKimiKey ? '收口' : '图片'}</span>
         </button>
-        <button type="button" className="mobile-tab" onClick={openMake}>
+        <button type="button" className={`mobile-tab${route.kind === 'make' ? ' active' : ''}`} onClick={openMake}>
           <Plus size={18} />
           <span>做卡</span>
         </button>
@@ -570,15 +563,6 @@ export default function App() {
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
         onSelectDeck={(deckId, deckName) => setRoute({ kind: 'deck', deckId, deckName })}
-      />
-
-      <QuickCaptureSheet
-        open={captureOpen}
-        initialDeck={captureDeck}
-        decks={overview.decks}
-        onClose={() => setCaptureOpen(false)}
-        onCreated={async () => void (await refresh())}
-        onToast={showToast}
       />
 
       {toast && (

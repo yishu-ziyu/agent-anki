@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { QuestionForm } from './QuestionForm.js';
 import { ArrowLeft } from '../icons.js';
 import { ipc } from '../ipc.js';
 import { coverFromSelection, hasClue } from '../cover.js';
@@ -29,7 +30,6 @@ interface MakeViewProps {
   decks: DeckSummary[];
   /** Set when a review is waiting where the user left it. */
   onBackToReview?: () => void;
-  onOpenForm: (deckId: string) => void;
   onDataChanged: () => Promise<unknown>;
   onToast: (msg: string, isErr?: boolean) => void;
 }
@@ -38,10 +38,11 @@ export function MakeView({
   hasKimiKey,
   decks,
   onBackToReview,
-  onOpenForm,
   onDataChanged,
   onToast,
 }: MakeViewProps) {
+  const [cloze, setCloze] = useState(false);
+  const [newDeck, setNewDeck] = useState<string | null>(null);
   const [picked, setPicked] = useState(() => localStorage.getItem(DECK_KEY) ?? DEFAULT_DECK);
   const deckId = decks.some((d) => d.deckId === picked) ? picked : DEFAULT_DECK;
   const [text, setText] = useState('');
@@ -75,7 +76,7 @@ export function MakeView({
     });
     watch.observe(el);
     return () => watch.disconnect();
-  }, [text, asQuestion]);
+  }, [text, asQuestion, cloze]);
 
   const askForRemark = async (s: CoveredSentence) => {
     const run = ++reviewRun.current;
@@ -179,7 +180,7 @@ export function MakeView({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!cover || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!cloze || !cover || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'BUTTON' || tag === 'TEXTAREA' || tag === 'INPUT') return;
       if (e.code === 'Space') {
@@ -221,84 +222,19 @@ export function MakeView({
         ? '用鼠标划过想记住的词。'
         : '';
 
-  return (
-    <div className="page-wrap make">
-      {onBackToReview && (
-        <button type="button" className="btn btn-sm make-back" onClick={onBackToReview}>
-          <ArrowLeft size={14} />
-          回到刚才那张，接着复习
-        </button>
-      )}
-      {asQuestion ? (
-        <div className="make-sheet as-question">
-          <p className="make-line">{asQuestion.question}</p>
-          <p className="make-line">{bar(asQuestion.answer)}</p>
-        </div>
-      ) : (
-        <div className={`make-sheet${swiping ? ' swiping' : ''}`}>
-          <textarea
-            ref={inputRef}
-            className="make-line make-input"
-            rows={1}
-            autoFocus
-            spellCheck={false}
-            aria-label="写一句你想记住的话"
-            placeholder="写一句你想记住的话"
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setNudge('');
-              if (cover) uncover();
-            }}
-            onPointerDown={(e) => {
-              if (e.button !== 0) return;
-              swipingRef.current = true;
-              setSwiping(true);
-            }}
-            onKeyDown={(e) => {
-              if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
-              e.preventDefault();
-              if (cover) void keep();
-              else if (e.currentTarget.selectionStart !== e.currentTarget.selectionEnd) coverSelection();
-              else if (text.trim()) setNudge('还差一步：用鼠标划过想记住的词。');
-            }}
-          />
-          {cover && (
-            <div className="make-line make-cover">
-              {cover.before}
-              {bar(cover.target)}
-              {cover.after}
-            </div>
-          )}
-        </div>
-      )}
-
-      <div className="make-guide" aria-live="polite">
-        {guide && <span>{guide}</span>}
-        {!text && kept.length === 0 && (
-          <button
-            type="button"
-            className="make-link"
-            onClick={() => {
-              setText(EXAMPLE);
-              inputRef.current?.focus();
-            }}
-          >
-            用一句例子试试
-          </button>
-        )}
-        {!text && (
-          <button type="button" className="make-link" onClick={() => onOpenForm(deckId)}>
-            写一问一答，可以放图片和音频
-          </button>
-        )}
-      </div>
-
+  const deckPicker = !cloze && newDeck !== null ? (
+    <div className="make-deck">
+      <input className="input" aria-label="新卡组名称" autoFocus placeholder="新卡组名称" value={newDeck}
+        onChange={(e) => setNewDeck(e.target.value)} />
+      <button type="button" className="make-link" onClick={() => setNewDeck(null)}>取消</button>
+    </div>
+  ) : (
       <label className="make-deck">
-        存进
+        存入
         <select
           value={deckId}
           onChange={(e) => {
+            if (!e.target.value) return setNewDeck('');
             setPicked(e.target.value);
             localStorage.setItem(DECK_KEY, e.target.value);
           }}
@@ -318,105 +254,201 @@ export function MakeView({
               options
             );
           })}
+          {!cloze && <option value="">＋ 新建卡组</option>}
         </select>
       </label>
+  );
 
-      {cover && (
-        <>
-          <div className="make-actions">
-            <button type="button" className="squish-btn today-start" disabled={saving} onClick={() => void keep()}>
-              留下这张
-            </button>
+  return (
+    <div className="page-wrap make">
+      {onBackToReview && (
+        <button type="button" className="btn btn-sm make-back" onClick={onBackToReview}>
+          <ArrowLeft size={14} />
+          回到刚才那张，接着复习
+        </button>
+      )}
+      <div hidden={cloze}>
+        <QuestionForm
+          deckId={newDeck?.trim() ?? deckId}
+          onSaved={(id) => {
+            setNewDeck(null);
+            setPicked(id);
+            localStorage.setItem(DECK_KEY, id);
+          }}
+          deckName={newDeck?.trim() ?? (deckId === DEFAULT_DECK ? '随手记的卡' : decks.find((d) => d.deckId === deckId)?.deckName ?? deckId)}
+          onToast={onToast}
+          onDataChanged={onDataChanged}
+          onCloze={() => setCloze(true)}
+        >
+          {deckPicker}
+        </QuestionForm>
+      </div>
+      {cloze && <>
+        <header className="page-head">
+          <h1 className="page-title">挖空制卡</h1>
+          <button type="button" className="btn btn-sm" disabled={saving} onClick={() => setCloze(false)}>
+            <ArrowLeft size={14} /> 返回问答卡
+          </button>
+        </header>
+        {asQuestion ? (
+          <div className="make-sheet as-question">
+            <p className="make-line">{asQuestion.question}</p>
+            <p className="make-line">{bar(asQuestion.answer)}</p>
+          </div>
+        ) : (
+          <div className={`make-sheet${swiping ? ' swiping' : ''}`}>
+            <textarea
+              ref={inputRef}
+              className="make-line make-input"
+              rows={1}
+              autoFocus
+              spellCheck={false}
+              aria-label="写一句你想记住的话"
+              placeholder="写一句话，再划出要背的词"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setNudge('');
+                if (cover) uncover();
+              }}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                swipingRef.current = true;
+                setSwiping(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                if (cover) void keep();
+                else if (e.currentTarget.selectionStart !== e.currentTarget.selectionEnd) coverSelection();
+                else if (text.trim()) setNudge('还差一步：用鼠标划过想记住的词。');
+              }}
+            />
+            {cover && (
+              <div className="make-line make-cover">
+                {cover.before}
+                {bar(cover.target)}
+                {cover.after}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="make-guide" aria-live="polite">
+          {guide && <span>{guide}</span>}
+          {!text && kept.length === 0 && (
             <button
               type="button"
-              className="btn btn-ghost"
+              className="make-link"
               onClick={() => {
-                if (asQuestion) {
-                  setAsQuestion(null);
-                  setRevealed(false);
-                } else {
-                  uncover();
-                  inputRef.current?.focus();
-                }
+                setText(EXAMPLE);
+                inputRef.current?.focus();
               }}
             >
-              {asQuestion ? '换回原来那句' : '重新遮'}
+              用一句例子试试
             </button>
-          </div>
-
-          {!asQuestion && (
-            <div className="make-remark" aria-live="polite">
-              {review.kind === 'looking' && <span className="text-shimmer">AI 在看这张卡…</span>}
-              {review.kind === 'fine' && <span>AI 看过了，没有要改的。</span>}
-              {review.kind === 'failed' && (
-                <span>
-                  AI 这次没看成，不影响留下。
-                  <button type="button" className="make-link" onClick={() => void askForRemark(cover)}>
-                    再看一次
-                  </button>
-                </span>
-              )}
-              {remark && !remark.open && (
-                <button type="button" className="make-link" onClick={() => setReview({ ...remark, open: true })}>
-                  AI 有一条意见
-                </button>
-              )}
-              {remark?.open && (
-                <div className="make-note">
-                  <p>{remark.data.comment}</p>
-                  {remark.data.question && (
-                    <p className="make-alt">
-                      改问：<strong>{remark.data.question}</strong>
-                    </p>
-                  )}
-                  <div className="btn-row">
-                    {remark.data.question && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => {
-                          setAsQuestion({ question: remark.data.question, answer: remark.data.answer });
-                          setRevealed(false);
-                        }}
-                      >
-                        换成这样问
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      onClick={() => {
-                        reviewRun.current++;
-                        setReview({ kind: 'idle' });
-                      }}
-                    >
-                      不用
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
           )}
-        </>
-      )}
+        </div>
 
-      {kept.length > 0 && (
-        <section className="make-kept">
-          <h2>刚才留下的</h2>
-          {kept.map((k) => (
-            <div key={k.id} className="make-kept-row">
-              <p>
-                {k.before}
-                <span className="ink small">{k.target}</span>
-                {k.after}
-              </p>
-              <button type="button" className="make-link" onClick={() => void takeBack(k)}>
-                撤回
+        {deckPicker}
+
+        {cover && (
+          <>
+            <div className="make-actions">
+              <button type="button" className="squish-btn today-start" disabled={saving} onClick={() => void keep()}>
+                留下这张
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  if (asQuestion) {
+                    setAsQuestion(null);
+                    setRevealed(false);
+                  } else {
+                    uncover();
+                    inputRef.current?.focus();
+                  }
+                }}
+              >
+                {asQuestion ? '换回原来那句' : '重新遮'}
               </button>
             </div>
-          ))}
-        </section>
-      )}
+
+            {!asQuestion && (
+              <div className="make-remark" aria-live="polite">
+                {review.kind === 'looking' && <span className="text-shimmer">AI 在看这张卡…</span>}
+                {review.kind === 'fine' && <span>AI 看过了，没有要改的。</span>}
+                {review.kind === 'failed' && (
+                  <span>
+                    AI 这次没看成，不影响留下。
+                    <button type="button" className="make-link" onClick={() => void askForRemark(cover)}>
+                      再看一次
+                    </button>
+                  </span>
+                )}
+                {remark && !remark.open && (
+                  <button type="button" className="make-link" onClick={() => setReview({ ...remark, open: true })}>
+                    AI 有一条意见
+                  </button>
+                )}
+                {remark?.open && (
+                  <div className="make-note">
+                    <p>{remark.data.comment}</p>
+                    {remark.data.question && (
+                      <p className="make-alt">
+                        改问：<strong>{remark.data.question}</strong>
+                      </p>
+                    )}
+                    <div className="btn-row">
+                      {remark.data.question && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            setAsQuestion({ question: remark.data.question, answer: remark.data.answer });
+                            setRevealed(false);
+                          }}
+                        >
+                          换成这样问
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => {
+                          reviewRun.current++;
+                          setReview({ kind: 'idle' });
+                        }}
+                      >
+                        不用
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+
+        {kept.length > 0 && (
+          <section className="make-kept">
+            <h2>刚才留下的</h2>
+            {kept.map((k) => (
+              <div key={k.id} className="make-kept-row">
+                <p>
+                  {k.before}
+                  <span className="ink small">{k.target}</span>
+                  {k.after}
+                </p>
+                <button type="button" className="make-link" onClick={() => void takeBack(k)}>
+                  撤回
+                </button>
+              </div>
+            ))}
+          </section>
+        )}
+      </>}
     </div>
   );
 }
