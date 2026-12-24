@@ -7,6 +7,8 @@ use std::time::Duration;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod ankiconnect;
+#[cfg(target_os = "macos")]
+mod vision;
 
 use anki_core::{
     find_desktop_root,
@@ -305,6 +307,46 @@ fn read_lecture(
         .read_lecture(&file)
         .map(tauri::ipc::Response::new)
         .map_err(err_str)
+}
+
+#[tauri::command]
+fn read_page_text(
+    state: State<'_, AppState>,
+    file: String,
+    page: u32,
+) -> Result<Option<serde_json::Value>, String> {
+    state.ws.read_page_text(&file, page).map_err(err_str)
+}
+
+#[tauri::command]
+fn save_page_text(
+    state: State<'_, AppState>,
+    file: String,
+    page: u32,
+    text: serde_json::Value,
+) -> Result<(), String> {
+    state.ws.save_page_text(&file, page, &text).map_err(err_str)
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command(async)]
+fn recognize_picture(
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<Vec<vision::VisionLine>>, String> {
+    let tauri::ipc::InvokeBody::Raw(image) = request.body() else {
+        return Err("没有收到图片。".into());
+    };
+    let size = |name: &str| -> Option<f64> { request.headers().get(name)?.to_str().ok()?.parse().ok() };
+    let (Some(width), Some(height)) = (size("width"), size("height")) else {
+        return Err("没有收到图片大小。".into());
+    };
+    vision::recognize(image, width, height).map(Some)
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn recognize_picture() -> Option<()> {
+    None
 }
 
 #[tauri::command]
@@ -894,6 +936,9 @@ pub fn run() {
             import_lecture,
             list_lectures,
             read_lecture,
+            read_page_text,
+            save_page_text,
+            recognize_picture,
             draft_lecture_question,
             add_lecture_card,
             add_lecture_picture,

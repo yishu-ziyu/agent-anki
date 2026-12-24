@@ -3,6 +3,8 @@ export interface TextRun {
   str: string;
   transform: number[];
   width: number;
+  /** Set when the source already knows its lines, which on a tilted photo do not stay level. */
+  line?: number;
 }
 
 /** One visible character. Coordinates are page points, y grows downwards, `y` is the top edge. */
@@ -46,7 +48,7 @@ interface Line {
   main: number;
 }
 
-const CJK = /[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+export const CJK = /[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/;
 const WORD = /[\p{L}\p{N}]/u;
 const ENDS = /[。！？!?]/;
 const CLOSERS = /[”’」』）)\]】》"']/;
@@ -93,6 +95,7 @@ function toLines(runs: TextRun[], widthOf: (c: string) => number) {
   const glyphs: Glyph[] = [];
   const lines: Line[] = [];
   let line: Line | null = null;
+  let lineOf: number | undefined;
   let pendingSpace = false;
 
   for (const run of runs) {
@@ -117,12 +120,15 @@ function toLines(runs: TextRun[], widthOf: (c: string) => number) {
     const cells = gap > size * 0.9 && /[,，]/.test(sofar) && NUMBERS.test(sofar) && NUMBERS.test(run.str);
     const stacked = near !== null && Math.abs(shift) > big * 0.1;
     const lateLimit = small && stacked && near !== null && e > near.x0 && /[∫∑∏]/.test(sofar);
+    const level = run.line !== undefined && run.line === lineOf;
     const same =
       near !== null &&
       !cells &&
-      Math.abs(shift) < big * (run.str === '√' ? 1.8 : small ? 1.25 : 0.85) &&
+      (run.line === undefined || level) &&
+      (level || Math.abs(shift) < big * (run.str === '√' ? 1.8 : small ? 1.25 : 0.85)) &&
       gap < big * (glyphs[glyphs.length - 1].h < near.size * 0.95 ? 2.2 : 1.5) &&
       (gap > -big * 0.6 || lateLimit || (stacked && e > near.main - big * 0.6));
+    lineOf = run.line;
     if (!same || !near) {
       line = { from: glyphs.length, to: glyphs.length, x0: e, x1: e, base, size, main: e };
       lines.push(line);

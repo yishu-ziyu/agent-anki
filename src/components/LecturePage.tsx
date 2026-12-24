@@ -81,6 +81,7 @@ export const LecturePage = memo(function LecturePage({
   const [near, setNear] = useState(false);
   const [page, setPage] = useState<DocPage | null>(null);
   const [text, setText] = useState<PageText | null>(null);
+  const [reading, setReading] = useState<'busy' | 'failed' | null>(null);
   const [hover, setHover] = useState<Span | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
 
@@ -116,7 +117,14 @@ export const LecturePage = memo(function LecturePage({
   useEffect(() => {
     if (!page) return;
     let live = true;
-    void page.text().then((found) => live && setText(found));
+    void page
+      .text(() => live && setReading('busy'))
+      .then((found) => {
+        if (!live) return;
+        setText(found);
+        setReading(null);
+      })
+      .catch(() => live && setReading('failed'));
     return () => {
       live = false;
     };
@@ -262,6 +270,11 @@ export const LecturePage = memo(function LecturePage({
       onPointerLeave={() => !drag && setHover(null)}
     >
       <canvas ref={canvas} />
+      {reading && (
+        <p className="lecture-note" role="status">
+          {reading === 'busy' ? <span className="text-shimmer">正在认字…</span> : '这一页的字没认出来，可以拖个框剪图。'}
+        </p>
+      )}
       {hover && boxesOf(hover).map((b, i) => <i key={i} className="mark hover" style={place(b)} />)}
       {placed
         .filter((m) => !(drag?.kind === 'end' && drag.key === m.key))
