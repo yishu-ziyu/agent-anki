@@ -32,6 +32,12 @@ export interface Picked {
   context: string;
 }
 
+export interface PageOcclusion {
+  activeKey: string | null;
+  states: Record<string, 'hidden' | 'revealed' | 'known' | 'missed'>;
+  onRevealKey: (key: string) => void;
+}
+
 interface LecturePageProps {
   doc: LectureDoc;
   number: number;
@@ -40,6 +46,10 @@ interface LecturePageProps {
   marks: PageMark[];
   /** While the page is practised: what to hide. Nothing can be tapped then. */
   cover?: DrillCover;
+  /** Local no-AI in-page occlusion self-test. */
+  occlusion?: PageOcclusion;
+  /** Highlighted mark jumped to from review or search. */
+  focusedKey?: string | null;
   /** The mark whose two ends can be dragged. */
   activeKey: string | null;
   onTap: (picked: Picked) => void;
@@ -78,6 +88,8 @@ export const LecturePage = memo(function LecturePage({
   ratio,
   marks,
   cover,
+  occlusion,
+  focusedKey,
   activeKey,
   onTap,
   onBlank,
@@ -152,6 +164,17 @@ export const LecturePage = memo(function LecturePage({
     if (a.top < b.top + 40 || a.bottom > b.bottom - 40) spot.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [now, text]);
 
+  const quizNowKey = occlusion?.activeKey ?? null;
+  useEffect(() => {
+    const selector = quizNowKey ? '.quiz-cover.now' : focusedKey ? '.mark.focused' : null;
+    if (!selector) return;
+    const spot = box.current?.querySelector(selector);
+    const root = box.current?.closest('.lecture-scroll');
+    if (!spot || !root) return;
+    const [a, b] = [spot.getBoundingClientRect(), root.getBoundingClientRect()];
+    if (a.top < b.top + 40 || a.bottom > b.bottom - 40) spot.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [quizNowKey, focusedKey, text]);
+
   const pointOf = (e: PointerEvent): [number, number] => {
     const r = box.current!.getBoundingClientRect();
     return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale];
@@ -175,7 +198,7 @@ export const LecturePage = memo(function LecturePage({
     : [];
 
   const down = (e: PointerEvent) => {
-    if (e.button !== 0 || !page || cover) return;
+    if (e.button !== 0 || !page || cover || occlusion) return;
     const [x, y] = pointOf(e);
     const glyph = text ? glyphAt(text.glyphs, x, y) : null;
     if (glyph === null && e.pointerType !== 'mouse') return;
@@ -189,7 +212,7 @@ export const LecturePage = memo(function LecturePage({
   };
 
   const move = (e: PointerEvent) => {
-    if (cover) return;
+    if (cover || occlusion) return;
     const [x, y] = pointOf(e);
     if (!drag) {
       const glyph = text ? glyphAt(text.glyphs, x, y) : null;
@@ -272,13 +295,13 @@ export const LecturePage = memo(function LecturePage({
       : drag?.kind === 'end'
         ? drag.span
         : null;
-  const active = drag ? undefined : placed.find((m) => m.key === activeKey);
+  const active = drag || occlusion ? undefined : placed.find((m) => m.key === activeKey);
   const ends = active ? boxesOf(active.span) : [];
 
   return (
     <div
       ref={box}
-      className={`lecture-page${hover ? ' over-text' : ''}${cover ? ' covered' : ''}`}
+      className={`lecture-page${hover && !occlusion ? ' over-text' : ''}${cover || occlusion ? ' covered' : ''}`}
       style={{ width, height }}
       data-page={number}
       onPointerDown={down}
@@ -312,24 +335,70 @@ export const LecturePage = memo(function LecturePage({
           ))}
         </ol>
       )}
-      {hover && boxesOf(hover).map((b, i) => <i key={i} className="mark hover" style={place(b)} />)}
-      {placed
-        .filter((m) => !(drag?.kind === 'end' && drag.key === m.key))
-        .flatMap((m) =>
-          boxesOf(m.span).map((b, i) => (
-            <i key={`${m.key}-${i}`} className={`mark${m.blank ? ' blank' : ''}`} style={place(b)} />
-          ))
+      {!occlusion && hover && boxesOf(hover).map((b, i) => <i key={i} className="mark hover" style={place(b)} />)}
+      {!occlusion &&
+        placed
+          .filter((m) => !(drag?.kind === 'end' && drag.key === m.key))
+          .flatMap((m) =>
+            boxesOf(m.span).map((b, i) => (
+              <i
+                key={`${m.key}-${i}`}
+                className={`mark${m.blank ? ' blank' : ''}${focusedKey === m.key ? ' focused' : ''}`}
+                style={place(b)}
+              />
+            ))
+          )}
+      {!occlusion &&
+        marks.map(
+          (m) =>
+            m.region && (
+              <i
+                key={m.key}
+                className={`mark area${focusedKey === m.key ? ' focused' : ''}`}
+                style={place({ x: m.region[0], y: m.region[1], w: m.region[2], h: m.region[3] })}
+              />
+            )
         )}
-      {marks.map(
-        (m) =>
-          m.region && (
-            <i
-              key={m.key}
-              className="mark area"
-              style={place({ x: m.region[0], y: m.region[1], w: m.region[2], h: m.region[3] })}
-            />
-          )
-      )}
+      {occlusion &&
+        placed
+          .filter((m) => Boolean(occlusion.states[m.key]))
+          .flatMap((m) => {
+            const st = occlusion.states[m.key];
+            const isNow = occlusion.activeKey === m.key;
+            return boxesOf(m.span).map((b, i) => (
+              <button
+                key={`q-${m.key}-${i}`}
+                type="button"
+                className={`quiz-cover ${st}${isNow ? ' now' : ''}`}
+                style={place(padded(b))}
+                aria-label={st === 'hidden' ? '盖住的考点，点一下揭开' : '已揭开的考点'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  occlusion.onRevealKey(m.key);
+                }}
+              />
+            ));
+          })}
+      {occlusion &&
+        marks
+          .filter((m) => Boolean(m.region && occlusion.states[m.key]))
+          .map((m) => {
+            const st = occlusion.states[m.key];
+            const isNow = occlusion.activeKey === m.key;
+            return (
+              <button
+                key={`qr-${m.key}`}
+                type="button"
+                className={`quiz-cover ${st}${isNow ? ' now' : ''}`}
+                style={place({ x: m.region![0], y: m.region![1], w: m.region![2], h: m.region![3] })}
+                aria-label={st === 'hidden' ? '盖住的图片考点，点一下揭开' : '已揭开的图片考点'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  occlusion.onRevealKey(m.key);
+                }}
+              />
+            );
+          })}
       {live && boxesOf(live).map((b, i) => <i key={i} className="mark" style={place(b)} />)}
       {drag?.kind === 'area' && (
         <i
@@ -354,7 +423,7 @@ export const LecturePage = memo(function LecturePage({
             />
           );
         })}
-      {!cover && text?.spans.map((s) => (
+      {!cover && !occlusion && text?.spans.map((s) => (
         <button
           key={s.from}
           type="button"

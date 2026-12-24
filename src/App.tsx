@@ -1,20 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { listen } from '@tauri-apps/api/event';
 import {
-  AlertCircle,
-  BarChart3,
   BookOpen,
   Cards,
-  Download,
-  Inbox,
   Plus,
+  RotateCcw,
   Search,
   Settings,
   SidebarIcon,
 } from './icons.js';
 import { loadSessionSize, saveSessionSize, sessionCount, type SessionSize } from './session.js';
-import type { CardWithState, WorkspaceOverview } from './types.js';
+import type { CardWithState, Lecture, LectureJump, WorkspaceOverview } from './types.js';
 import { ipc } from './ipc.js';
 import { HomeView } from './components/HomeView.js';
 import { MakeView } from './components/MakeView.js';
@@ -42,21 +39,29 @@ type ReviewRoute = {
 
 type RouteState =
   | { kind: 'home' }
-  /** `paused` is the review the user stepped out of to make a card. */
-  | { kind: 'make'; paused?: ReviewRoute }
+  /** `paused` is the review the user stepped out of to make a card; `returnTo` returns to a deck. */
+  | { kind: 'make'; initialDeckId?: string; returnTo?: RouteState; paused?: ReviewRoute }
   | { kind: 'stats' }
   | ReviewRoute
-  | { kind: 'lecture' }
-  | { kind: 'deck'; deckId: string; deckName: string }
+  | { kind: 'lecture'; jump?: LectureJump; paused?: ReviewRoute }
+  | { kind: 'deck'; deckId: string; deckName: string; highlightCardId?: string }
   | { kind: 'ingest' }
   | { kind: 'settings' };
 
+interface ToastState {
+  msg: string;
+  isErr?: boolean;
+  undoCardId?: string;
+  onUndo?: () => Promise<void>;
+}
+
 export default function App() {
   const [overview, setOverview] = useState<WorkspaceOverview | null>(null);
+  const [lectures, setLectures] = useState<Lecture[]>([]);
   const [passFailMode, setPassFailMode] = useState(true);
   const [route, setRoute] = useState<RouteState>({ kind: 'home' });
   const [importingAnki, setImportingAnki] = useState(false);
-  const [toast, setToast] = useState<{ msg: string; isErr?: boolean } | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('aa:sidebar') === '1');
@@ -72,6 +77,7 @@ export default function App() {
   const [cjkFont, setCjkFont] = useState<CjkFontName>(
     () => (localStorage.getItem('aa:cjkfont') as CjkFontName) || 'songti'
   );
+  const jumpNonceRef = useRef(0);
 
   useEffect(() => {
     applyAppearance(themeMode, accent, cjkFont);
@@ -84,12 +90,26 @@ export default function App() {
   }, [themeMode, accent, cjkFont]);
 
   const inReview = route.kind === 'review';
-  // Stays mounted while a card is being made, so the queue and the open card are still there afterwards.
-  const review = route.kind === 'review' ? route : route.kind === 'make' ? route.paused : undefined;
+  // Stays mounted while stepping out to make a card or check a lecture source, preserving exact progress.
+  const review =
+    route.kind === 'review'
+      ? route
+      : route.kind === 'make' || route.kind === 'lecture'
+        ? route.paused
+        : undefined;
   const railCollapsed = inReview ? !reviewRailOpen : collapsed;
 
-  const openMake = useCallback(() => {
-    setRoute((r) => (r.kind === 'make' ? r : { kind: 'make', paused: r.kind === 'review' ? r : undefined }));
+  const openMake = useCallback((initialDeckId?: string, returnTo?: RouteState) => {
+    setRoute((r) => {
+      if (r.kind === 'make' && !initialDeckId) return r;
+      const paused =
+        r.kind === 'review'
+          ? r
+          : r.kind === 'lecture' || r.kind === 'make'
+            ? r.paused
+            : undefined;
+      return { kind: 'make', initialDeckId, returnTo, paused };
+    });
   }, []);
 
   const toggleSidebar = () => {
@@ -110,17 +130,50 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3400);
+    const ms = toast.undoCardId ? 5500 : 3400;
+    const t = setTimeout(() => setToast(null), ms);
     return () => clearTimeout(t);
   }, [toast]);
 
   const refresh = useCallback(async () => {
-    const [ov, settings] = await Promise.all([ipc.getOverview(), ipc.getSettings()]);
+    const [ov, settings, list] = await Promise.all([
+      ipc.getOverview(),
+      ipc.getSettings(),
+      ipc.listLectures().catch(() => [] as Lecture[]),
+    ]);
     setOverview(ov);
+    setLectures(list);
     setPassFailMode(settings.passFailMode);
     setRefreshToken((n) => n + 1);
     return ov;
   }, []);
+
+  const deleteCardWithUndo = useCallback(
+    async (cardId: string, onRestored?: (card: CardWithState) => void) => {
+      try {
+        const deleted = await ipc.deleteCard(cardId);
+        if (!deleted) return;
+        await refresh();
+        setToast({
+          msg: '已删除卡片',
+          undoCardId: cardId,
+          onUndo: async () => {
+            try {
+              const restored = await ipc.restoreCard(cardId);
+              await refresh();
+              onRestored?.(restored);
+              setToast({ msg: '已撤销删除，卡片和进度已还原' });
+            } catch (err) {
+              setToast({ msg: String(err), isErr: true });
+            }
+          },
+        });
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    },
+    [refresh, showToast]
+  );
 
   useEffect(() => {
     void refresh().catch((err) => showToast(String(err), true));
@@ -150,6 +203,8 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
         e.preventDefault();
         setSearchOpen((v) => !v);
@@ -159,13 +214,18 @@ export default function App() {
       } else if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
         e.preventDefault();
         toggleSidebar();
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z') && !inField && toast?.onUndo) {
+        e.preventDefault();
+        const runUndo = toast.onUndo;
+        setToast(null);
+        void runUndo();
       } else if (e.key === 'Escape') {
         setSearchOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inReview, openMake]);
+  }, [inReview, openMake, toast]);
 
   const changeSessionSize = (size: SessionSize) => {
     setSessionSize(size);
@@ -177,19 +237,33 @@ export default function App() {
       const lecture = await (path ? ipc.importLecture(path) : ipc.pickLecture());
       if (!lecture) return;
       localStorage.setItem('aa:lecture', lecture.file);
+      await refresh();
       setRoute({ kind: 'lecture' });
     } catch (err) {
       showToast(String(err), true);
     }
-  }, [showToast]);
+  }, [refresh, showToast]);
+
+  const openLectureAt = useCallback(
+    (file: string, page: number, cardId?: string, quote?: string, paused?: ReviewRoute) => {
+      jumpNonceRef.current += 1;
+      localStorage.setItem('aa:lecture', file);
+      setRoute({
+        kind: 'lecture',
+        jump: { file, page, cardId, quote, nonce: jumpNonceRef.current },
+        paused,
+      });
+    },
+    []
+  );
 
   useEffect(() => {
-    if (route.kind !== 'home' || overview?.totalCards !== 0) return;
+    if (route.kind !== 'home') return;
     const stop = getCurrentWebview().onDragDropEvent(({ payload }) => {
       if (payload.type === 'drop' && payload.paths[0]) void openLecture(payload.paths[0]);
     });
     return () => void stop.then((off) => off());
-  }, [route.kind, overview?.totalCards, openLecture]);
+  }, [route.kind, openLecture]);
 
   const startReview = async (
     deckId?: string,
@@ -199,7 +273,9 @@ export default function App() {
     file?: string
   ) => {
     try {
-      const found = (await ipc.getCards(deckId, mode)).filter((c) => !file || c.meta?.lecture === file);
+      const found = (await ipc.getCards(file ? undefined : deckId, mode)).filter(
+        (c) => !file || c.meta?.lecture === file
+      );
       const cards = found.slice(0, sessionCount(size, found.length));
       if (cards.length === 0) {
         showToast(mode === 'leeches' ? '目前没有顽固错卡' : '目前没有到期卡片');
@@ -219,7 +295,7 @@ export default function App() {
       const res = await ipc.importAnki(customPath);
       await refresh();
       showToast(
-        `导入完成：新增 ${res.imported} 张（跳过重复 ${res.skippedDuplicates} 张，保留 ${res.fsrsPreserved} 张 FSRS 进度）`
+        `导入完成：新增 ${res.imported} 张（跳过重复 ${res.skippedDuplicates} 张，保留 ${res.fsrsPreserved} 张复习进度）`
       );
     } catch (err) {
       showToast(String(err), true);
@@ -235,7 +311,7 @@ export default function App() {
       const created = await ipc.createDeck(trimmed, trimmed);
       await refresh();
       setRoute({ kind: 'deck', deckId: created.deckId, deckName: trimmed });
-      showToast(`已新建卡组 ${created.deckId}.md`);
+      showToast(`已新建卡组 ${trimmed}`);
     } catch (err) {
       showToast(String(err), true);
     }
@@ -245,10 +321,18 @@ export default function App() {
     setCjkFont((prev) => {
       const next: CjkFontName = prev === 'songti' ? 'wenkai' : 'songti';
       localStorage.setItem('aa:cjkfont', next);
-      showToast(next === 'songti' ? '已切换为 ChillDIN + 宋体-简' : '已切换为 ChillDIN + 霞鹜文楷');
+      showToast(next === 'songti' ? '已切换为宋体' : '已切换为霞鹜文楷');
       return next;
     });
   };
+
+  const lastLectureFile = localStorage.getItem('aa:lecture');
+  const activeLectureFile = lectures.some((l) => l.file === lastLectureFile)
+    ? lastLectureFile
+    : lectures[0]?.file ?? null;
+  const lastLecturePage = activeLectureFile
+    ? Number(localStorage.getItem(`aa:lecture-page:${activeLectureFile}`)) || 1
+    : null;
 
   if (!overview) {
     return (
@@ -280,9 +364,32 @@ export default function App() {
           <nav className="rail-section">
             <button
               type="button"
+              className={`rail-row${route.kind === 'lecture' ? ' active' : ''}`}
+              title="讲义"
+              onClick={() => setRoute({ kind: 'lecture' })}
+            >
+              <BookOpen size={16} />
+              <span className="rail-row-label hide-collapsed">讲义</span>
+            </button>
+
+            <button
+              type="button"
+              className={`rail-row${route.kind === 'home' || route.kind === 'deck' || route.kind === 'review' ? ' active' : ''}`}
+              title="复习"
+              onClick={() => setRoute({ kind: 'home' })}
+            >
+              <Cards size={16} />
+              <span className="rail-row-label hide-collapsed">复习</span>
+              {overview.totalDue > 0 && (
+                <span className="rail-count hide-collapsed">{overview.totalDue}</span>
+              )}
+            </button>
+
+            <button
+              type="button"
               className={`rail-row${route.kind === 'make' ? ' active' : ''}`}
-              title="做一张卡 (⌘N / ⌘⇧K)"
-              onClick={openMake}
+              title="做一张卡 (⌘N)"
+              onClick={() => openMake()}
             >
               <Plus size={16} />
               <span className="rail-row-label hide-collapsed">做一张卡</span>
@@ -299,79 +406,10 @@ export default function App() {
               <span className="rail-row-label hide-collapsed">搜索</span>
               <span className="kbd hide-collapsed">⌘K</span>
             </button>
-
-            <button
-              type="button"
-              className={`rail-row${route.kind === 'home' ? ' active' : ''}`}
-              title="今日复习"
-              onClick={() => setRoute({ kind: 'home' })}
-            >
-              <Cards size={16} />
-              <span className="rail-row-label hide-collapsed">今日复习</span>
-            </button>
-
-            <button
-              type="button"
-              className={`rail-row${route.kind === 'lecture' ? ' active' : ''}`}
-              title="讲义"
-              onClick={() => setRoute({ kind: 'lecture' })}
-            >
-              <BookOpen size={16} />
-              <span className="rail-row-label hide-collapsed">讲义</span>
-            </button>
-
-            <button
-              type="button"
-              className={`rail-row${route.kind === 'stats' ? ' active' : ''}`}
-              title="数据统计"
-              onClick={() => setRoute({ kind: 'stats' })}
-            >
-              <BarChart3 size={16} />
-              <span className="rail-row-label hide-collapsed">数据统计</span>
-            </button>
-
-            <button
-              type="button"
-              className={`rail-row${route.kind === 'ingest' ? ' active' : ''}`}
-              title={overview.hasKimiKey ? '收口审卡' : '图片与草稿'}
-              onClick={() => setRoute({ kind: 'ingest' })}
-            >
-              <Inbox size={16} />
-              <span className="rail-row-label hide-collapsed">{overview.hasKimiKey ? '收口审卡' : '图片与草稿'}</span>
-              {overview.pendingDrafts > 0 && (
-                <span className="rail-count hide-collapsed">{overview.pendingDrafts}</span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              className="rail-row"
-              title="顽固错卡"
-              onClick={() => startReview(undefined, 'leeches')}
-            >
-              <AlertCircle size={16} />
-              <span className="rail-row-label hide-collapsed">顽固错卡</span>
-              {overview.totalLeeches > 0 && (
-                <span className="rail-count danger hide-collapsed">{overview.totalLeeches}</span>
-              )}
-            </button>
           </nav>
-
         </div>
 
         <div className="sidebar-foot">
-          <button
-            type="button"
-            className="rail-row"
-            title="导入本机 Anki"
-            disabled={importingAnki}
-            onClick={() => handleImportAnki()}
-          >
-            <Download size={16} />
-            <span className="rail-row-label hide-collapsed">
-              {importingAnki ? '正在导入…' : '导入本机 Anki'}
-            </span>
-          </button>
           <button
             type="button"
             title="设置"
@@ -389,7 +427,7 @@ export default function App() {
           <div className="surface-bar clean" data-tauri-drag-region>
             <span className="crumbs">
               {route.kind === 'stats' && '学习数据统计'}
-              {route.kind === 'deck' && `${route.deckName} · ${route.deckId}.md`}
+              {route.kind === 'deck' && route.deckName}
               {route.kind === 'ingest' && (overview.hasKimiKey ? '资料收口与审卡' : '图片与草稿')}
               {route.kind === 'settings' && '设置与外观'}
             </span>
@@ -398,8 +436,9 @@ export default function App() {
 
         {review && (
           <ReviewView
-            returnLabel={review.back?.kind === 'lecture' ? '回到讲义' : '返回今日复习'}
+            returnLabel={review.back?.kind === 'lecture' ? '回到讲义' : '返回复习首页'}
             paused={!inReview}
+            refreshToken={refreshToken}
             cards={review.cards}
             passFailMode={passFailMode}
             cjkFont={cjkFont}
@@ -417,6 +456,10 @@ export default function App() {
               void refresh();
               setRoute(review.back ?? { kind: 'home' });
             }}
+            onOpenLecture={(file, page, cardId, quote) =>
+              openLectureAt(file, page, cardId, quote, review)
+            }
+            onDeleteCard={(cardId, onRestored) => deleteCardWithUndo(cardId, onRestored)}
             onToggleCjkFont={toggleCjkFont}
             onGoSettings={() => setRoute({ kind: 'settings' })}
             onDataChanged={refresh}
@@ -427,7 +470,11 @@ export default function App() {
         {inReview ? null : route.kind === 'lecture' ? (
           <LectureView
             hasKimiKey={overview.hasKimiKey}
+            jumpTarget={route.jump}
+            backToReview={route.paused ? () => setRoute(route.paused!) : undefined}
+            refreshToken={refreshToken}
             onReview={(deckId, file) => void startReview(deckId, 'due', null, route, file)}
+            onDeleteCard={(cardId, onRestored) => deleteCardWithUndo(cardId, () => onRestored?.())}
             onDataChanged={refresh}
             onToast={showToast}
           />
@@ -436,6 +483,9 @@ export default function App() {
             {route.kind === 'home' && (
               <HomeView
                 overview={overview}
+                lectures={lectures}
+                lastLectureFile={activeLectureFile}
+                lastLecturePage={lastLecturePage}
                 importingAnki={importingAnki}
                 sessionSize={sessionSize}
                 onChangeSessionSize={changeSessionSize}
@@ -445,8 +495,14 @@ export default function App() {
                   setRoute({ kind: 'deck', deckId, deckName: found?.deckName ?? deckId });
                 }}
                 onImportAnki={() => handleImportAnki()}
-                onLecture={() => void openLecture()}
-                onOpenQuickCapture={openMake}
+                onOpenLecture={(file) => {
+                  if (file) localStorage.setItem('aa:lecture', file);
+                  setRoute({ kind: 'lecture' });
+                }}
+                onPickLecture={() => void openLecture()}
+                onOpenQuickCapture={() => openMake()}
+                onOpenStats={() => setRoute({ kind: 'stats' })}
+                onOpenIngest={() => setRoute({ kind: 'ingest' })}
                 onCreateDeck={handleCreateDeck}
                 onOpenDecksFolder={() => void ipc.openDecksFolder()}
               />
@@ -456,7 +512,22 @@ export default function App() {
               <MakeView
                 hasKimiKey={overview.hasKimiKey}
                 decks={overview.decks}
-                onBackToReview={route.paused && (() => setRoute(route.paused!))}
+                initialDeckId={route.initialDeckId}
+                backLabel={
+                  route.paused
+                    ? '回到刚才那张，接着复习'
+                    : route.returnTo?.kind === 'deck'
+                      ? `返回 ${route.returnTo.deckName}`
+                      : undefined
+                }
+                onBack={
+                  route.paused
+                    ? () => setRoute(route.paused!)
+                    : route.returnTo
+                      ? () => setRoute(route.returnTo!)
+                      : undefined
+                }
+                onDeleteCard={(cardId, onRestored) => deleteCardWithUndo(cardId, () => onRestored?.())}
                 onDataChanged={refresh}
                 onToast={showToast}
               />
@@ -468,8 +539,14 @@ export default function App() {
               <DeckView
                 deckId={route.deckId}
                 deckName={route.deckName}
+                highlightCardId={route.highlightCardId}
                 refreshToken={refreshToken}
                 onStartReview={(deckId) => startReview(deckId, 'due', null)}
+                onAddCard={(deckId) => openMake(deckId, route)}
+                onOpenLecturePage={(file, page, cardId, quote) =>
+                  openLectureAt(file, page, cardId, quote)
+                }
+                onDeleteCard={(cardId, onRestored) => deleteCardWithUndo(cardId, () => onRestored?.())}
                 onDataChanged={refresh}
                 onToast={showToast}
               />
@@ -515,14 +592,6 @@ export default function App() {
       <nav className="mobile-tabbar" aria-label="移动导航">
         <button
           type="button"
-          className={`mobile-tab${route.kind === 'home' ? ' active' : ''}`}
-          onClick={() => setRoute({ kind: 'home' })}
-        >
-          <Cards size={18} />
-          <span>今日</span>
-        </button>
-        <button
-          type="button"
           className={`mobile-tab${route.kind === 'lecture' ? ' active' : ''}`}
           onClick={() => setRoute({ kind: 'lecture' })}
         >
@@ -531,23 +600,19 @@ export default function App() {
         </button>
         <button
           type="button"
-          className={`mobile-tab${route.kind === 'stats' ? ' active' : ''}`}
-          onClick={() => setRoute({ kind: 'stats' })}
+          className={`mobile-tab${route.kind === 'home' ? ' active' : ''}`}
+          onClick={() => setRoute({ kind: 'home' })}
         >
-          <BarChart3 size={18} />
-          <span>统计</span>
+          <Cards size={18} />
+          <span>复习</span>
         </button>
-        <button
-          type="button"
-          className={`mobile-tab${route.kind === 'ingest' ? ' active' : ''}`}
-          onClick={() => setRoute({ kind: 'ingest' })}
-        >
-          <Inbox size={18} />
-          <span>{overview.hasKimiKey ? '收口' : '图片'}</span>
-        </button>
-        <button type="button" className={`mobile-tab${route.kind === 'make' ? ' active' : ''}`} onClick={openMake}>
+        <button type="button" className={`mobile-tab${route.kind === 'make' ? ' active' : ''}`} onClick={() => openMake()}>
           <Plus size={18} />
           <span>做卡</span>
+        </button>
+        <button type="button" className="mobile-tab" onClick={() => setSearchOpen(true)}>
+          <Search size={18} />
+          <span>搜索</span>
         </button>
         <button
           type="button"
@@ -562,12 +627,28 @@ export default function App() {
       <SearchSpotlight
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
-        onSelectDeck={(deckId, deckName) => setRoute({ kind: 'deck', deckId, deckName })}
+        onSelectCard={(deckId, deckName, cardId) =>
+          setRoute({ kind: 'deck', deckId, deckName, highlightCardId: cardId })
+        }
       />
 
       {toast && (
-        <div className={`toast${toast.isErr ? ' err' : ''}`} role="status">
-          {toast.msg}
+        <div className={`toast${toast.isErr ? ' err' : ''}${toast.onUndo ? ' with-action' : ''}`} role="status">
+          <span>{toast.msg}</span>
+          {toast.onUndo && (
+            <button
+              type="button"
+              className="toast-undo-btn"
+              onClick={() => {
+                const runUndo = toast.onUndo!;
+                setToast(null);
+                void runUndo();
+              }}
+            >
+              <RotateCcw size={13} />
+              撤销 <span className="kbd">⌘Z</span>
+            </button>
+          )}
         </div>
       )}
     </div>

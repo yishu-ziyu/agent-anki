@@ -51,7 +51,17 @@ export type Region = [number, number, number, number];
 export interface Lecture {
   file: string;
   title: string;
+  deckId: string;
   openedAt: number;
+}
+
+export interface LectureJump {
+  file: string;
+  page: number;
+  cardId?: string;
+  quote?: string;
+  /** Monotonic counter so jumping to the same page twice still scrolls and focuses. */
+  nonce: number;
 }
 
 export interface LectureMark {

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { FileCode2, Play, Plus, RefreshCw, Save, Trash2 } from '../icons.js';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, FileCode2, Play, Plus, RefreshCw, Save, Trash2 } from '../icons.js';
 import type { CardWithState } from '../types.js';
 import { ipc } from '../ipc.js';
 import { MarkdownText } from './MarkdownText.js';
@@ -7,8 +7,12 @@ import { MarkdownText } from './MarkdownText.js';
 interface DeckViewProps {
   deckId: string;
   deckName: string;
+  highlightCardId?: string;
   refreshToken: number;
   onStartReview: (deckId: string) => void;
+  onAddCard: (deckId: string) => void;
+  onOpenLecturePage: (file: string, page: number, cardId: string, quote?: string) => void;
+  onDeleteCard: (cardId: string, onRestored?: () => void) => Promise<void>;
   onDataChanged: () => Promise<unknown>;
   onToast: (msg: string, isErr?: boolean) => void;
 }
@@ -16,63 +20,53 @@ interface DeckViewProps {
 export function DeckView({
   deckId,
   deckName,
+  highlightCardId,
   refreshToken,
   onStartReview,
+  onAddCard,
+  onOpenLecturePage,
+  onDeleteCard,
   onDataChanged,
   onToast,
 }: DeckViewProps) {
-  const [tab, setTab] = useState<'cards' | 'markdown'>('cards');
+  const [showRaw, setShowRaw] = useState(false);
   const [cards, setCards] = useState<CardWithState[]>([]);
   const [rawContent, setRawContent] = useState('');
   const [rawHash, setRawHash] = useState('');
-  const [filePath, setFilePath] = useState('');
   const [savingRaw, setSavingRaw] = useState(false);
-
-  const [adding, setAdding] = useState(false);
-  const [newQ, setNewQ] = useState('');
-  const [newA, setNewA] = useState('');
-  const [newHint, setNewHint] = useState('');
+  const [focusedId, setFocusedId] = useState<string | null>(highlightCardId ?? null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editQ, setEditQ] = useState('');
   const [editA, setEditA] = useState('');
   const [editHint, setEditHint] = useState('');
+  const scrolledRef = useRef<string | null>(null);
 
   const loadDeck = async () => {
     const [list, raw] = await Promise.all([ipc.getCards(deckId, 'all'), ipc.getDeckRaw(deckId)]);
     setCards(list);
     setRawContent(raw.content);
     setRawHash(raw.contentHash);
-    setFilePath(raw.filePath);
   };
 
   useEffect(() => {
     void loadDeck();
   }, [deckId, refreshToken]);
 
-  const dueCount = cards.filter((c) => c.isDue).length;
+  useEffect(() => {
+    setFocusedId(highlightCardId ?? null);
+    scrolledRef.current = null;
+  }, [highlightCardId, deckId]);
 
-  const handleAddCard = async () => {
-    if (!newQ.trim() || !newA.trim()) return;
-    try {
-      await ipc.addCard({
-        deckId,
-        deckTitle: deckName,
-        question: newQ.trim(),
-        answer: newA.trim(),
-        hint: newHint.trim() || undefined,
-      });
-      setNewQ('');
-      setNewA('');
-      setNewHint('');
-      setAdding(false);
-      await loadDeck();
-      await onDataChanged();
-      onToast('已追加到卡组 .md 文件');
-    } catch (err) {
-      onToast(String(err), true);
-    }
-  };
+  useEffect(() => {
+    if (!focusedId || showRaw || scrolledRef.current === focusedId) return;
+    const el = document.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(focusedId)}"]`);
+    if (!el) return;
+    scrolledRef.current = focusedId;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [focusedId, cards, showRaw]);
+
+  const dueCount = cards.filter((c) => c.isDue).length;
 
   const handleSaveEdit = async (cardId: string) => {
     try {
@@ -84,21 +78,17 @@ export function DeckView({
       setEditingId(null);
       await loadDeck();
       await onDataChanged();
-      onToast('卡片已更新，FSRS 排期保持不变');
+      onToast('卡片已更新，复习进度不变');
     } catch (err) {
       onToast(String(err), true);
     }
   };
 
   const handleDelete = async (cardId: string) => {
-    try {
-      await ipc.deleteCard(cardId);
-      await loadDeck();
-      await onDataChanged();
-      onToast('已从 .md 中移除该卡片');
-    } catch (err) {
-      onToast(String(err), true);
-    }
+    await onDeleteCard(cardId, () => {
+      void loadDeck();
+    });
+    await loadDeck();
   };
 
   const handleSaveRaw = async () => {
@@ -110,7 +100,7 @@ export function DeckView({
       onToast(
         res.warnings.length > 0
           ? `已保存（${res.cardsCount} 张卡，有 ${res.warnings.length} 条格式提醒）`
-          : `已原子保存并索引 ${res.cardsCount} 张卡片`
+          : `已保存并更新 ${res.cardsCount} 张卡片`
       );
     } catch (err) {
       onToast(String(err), true);
@@ -125,28 +115,19 @@ export function DeckView({
         <div>
           <h1 className="page-title">{deckName}</h1>
           <p className="page-sub">
-            <code>{filePath || `${deckId}.md`}</code> · 共 {cards.length} 张 · {dueCount} 待复习
+            共 {cards.length} 张卡片 · {dueCount} 张待复习
           </p>
         </div>
         <div className="btn-row">
-          <div className="seg-tabs">
-            <button
-              type="button"
-              className={`seg-tab${tab === 'cards' ? ' active' : ''}`}
-              onClick={() => setTab('cards')}
-            >
-              卡片列表
-            </button>
-            <button
-              type="button"
-              className={`seg-tab${tab === 'markdown' ? ' active' : ''}`}
-              onClick={() => setTab('markdown')}
-            >
-              <FileCode2 size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
-              Markdown 原文
-            </button>
-          </div>
-          <button type="button" className="btn" onClick={() => setAdding((a) => !a)}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setShowRaw((v) => !v)}
+          >
+            <FileCode2 size={14} />
+            {showRaw ? '返回卡片列表' : '查看原文'}
+          </button>
+          <button type="button" className="btn" onClick={() => onAddCard(deckId)}>
             <Plus size={14} />
             新增卡片
           </button>
@@ -162,54 +143,12 @@ export function DeckView({
         </div>
       </header>
 
-      {adding && (
-        <div className="panel">
-          <div className="field">
-            <label>问题 (Q)</label>
-            <textarea
-              className="textarea"
-              style={{ minHeight: 70 }}
-              placeholder="输入单一清晰考点的问题…"
-              value={newQ}
-              onChange={(e) => setNewQ(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label>答案 (A)</label>
-            <textarea
-              className="textarea"
-              style={{ minHeight: 80 }}
-              placeholder="用 1 到 3 句大白话写清本质…"
-              value={newA}
-              onChange={(e) => setNewA(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label>记忆提示（可选）</label>
-            <input
-              className="input"
-              placeholder="类比、区分点或口诀"
-              value={newHint}
-              onChange={(e) => setNewHint(e.target.value)}
-            />
-          </div>
-          <div className="btn-row">
-            <button type="button" className="squish-btn" onClick={handleAddCard}>
-              写入本地 .md
-            </button>
-            <button type="button" className="btn" onClick={() => setAdding(false)}>
-              取消
-            </button>
-          </div>
-        </div>
-      )}
-
-      {tab === 'markdown' ? (
+      {showRaw ? (
         <div className="panel">
           <div className="field">
             <label>直接编辑本地 Markdown 文件</label>
             <span className="field-help">
-              保存带原文哈希校验，若外部 Agent 刚刚改过文件会自动拦截冲突。新增卡片只写 Q:/A: 即可，保存时自动补固定编号。
+              保存带冲突校验。新增卡片只写 Q:/A: 即可，保存时自动补固定编号。
             </span>
             <textarea
               className="textarea mono"
@@ -229,21 +168,28 @@ export function DeckView({
             </button>
             <button type="button" className="btn" onClick={() => void loadDeck()}>
               <RefreshCw size={14} />
-              从磁盘重新加载
+              重新加载
             </button>
           </div>
         </div>
       ) : cards.length === 0 ? (
         <div className="panel empty-box">
           <h3>这个卡组还是空的</h3>
-          <p>点右上角新增卡片，或去「收口审卡」从 PDF 和笔记里提炼卡片放进来。</p>
+          <p>点右上角「新增卡片」直接写一张，或去讲义里划出考点。</p>
         </div>
       ) : (
         <div className="card-stack">
           {cards.map((c) => {
             const isEditing = editingId === c.id;
+            const isHighlighted = focusedId === c.id;
+            const lectureFile = c.meta?.lecture;
+            const lecturePage = c.meta?.page;
             return (
-              <div key={c.id} className="card-row selectable">
+              <div
+                key={c.id}
+                data-card-id={c.id}
+                className={`card-row selectable${isHighlighted ? ' highlighted' : ''}`}
+              >
                 {isEditing ? (
                   <>
                     <div className="field">
@@ -305,8 +251,9 @@ export function DeckView({
                         <button
                           type="button"
                           className="icon-btn"
+                          title="删除卡片（可撤销）"
                           aria-label="删除卡片"
-                          onClick={() => handleDelete(c.id)}
+                          onClick={() => void handleDelete(c.id)}
                         >
                           <Trash2 size={14} />
                         </button>
@@ -322,7 +269,18 @@ export function DeckView({
                       {c.isLeech && <span className="pill leech">遗忘 {c.fsrs.lapses} 次</span>}
                       {c.lockedBy.length > 0 && <span className="pill warn">待前置卡掌握</span>}
                       {c.hint && <span>提示：{c.hint}</span>}
-                      {c.source && <span>来源：{c.source}</span>}
+                      {lectureFile && lecturePage ? (
+                        <button
+                          type="button"
+                          className="source-link"
+                          onClick={() => onOpenLecturePage(lectureFile, lecturePage, c.id, c.meta?.quote)}
+                        >
+                          {c.source ?? `讲义第 ${lecturePage} 页`}
+                          <ArrowUpRight size={12} />
+                        </button>
+                      ) : (
+                        c.source && <span>来源：{c.source}</span>
+                      )}
                     </div>
                   </>
                 )}

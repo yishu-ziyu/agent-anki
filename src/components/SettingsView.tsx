@@ -276,7 +276,7 @@ export function SettingsView({
 
       <section className="panel">
         <div className="section-bar" style={{ fontSize: 14, color: 'var(--fg)', marginBottom: 14 }}>
-          <span>外观与主题（Whirl 单色明暗阶梯）</span>
+          <span>外观与字体</span>
         </div>
 
         <div className="field">
@@ -457,6 +457,57 @@ export function SettingsView({
 
       <section className="panel">
         <div className="section-bar" style={{ fontSize: 14, color: 'var(--fg)', marginBottom: 14 }}>
+          <span>本机 Anki 只读导入</span>
+        </div>
+        <div className="field">
+          <label>collection.anki2 路径</label>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input className="input" value={ankiPath} onChange={(e) => setAnkiPath(e.target.value)} />
+            <button
+              type="button"
+              className="btn"
+              onClick={async () => {
+                const picked = await ipc.pickAnkiCollection();
+                if (picked) setAnkiPath(picked);
+              }}
+            >
+              <FolderSearch size={14} />
+              浏览
+            </button>
+          </div>
+          <span className="field-help">
+            只读导入，不会改动或锁死原来的 Anki 数据库；重复导入自动去重。
+          </span>
+        </div>
+        <div className="btn-row">
+          <button
+            type="button"
+            className="btn"
+            disabled={importingAnki}
+            onClick={() => onImportAnki(ankiPath)}
+          >
+            <Download size={14} />
+            {importingAnki ? '正在导入…' : '立即导入并保留进度'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => void ipc.openDecksFolder()}
+          >
+            <FolderOpen size={14} />
+            打开本地卡片文件夹
+          </button>
+        </div>
+      </section>
+
+      <details className="advanced-settings">
+        <summary className="advanced-summary">
+          <span>高级设置</span>
+          <small>多端云同步、浏览器插件接口、FSRS 记忆参数与制卡扩展</small>
+        </summary>
+        <div className="advanced-body">
+          <section className="panel">
+        <div className="section-bar" style={{ fontSize: 14, color: 'var(--fg)', marginBottom: 14 }}>
           <span>FSRS-7 个性化记忆模型</span>
           <span className={`pill${loaded?.hasCustomFsrs ? ' due' : ''}`}>
             {loaded?.hasCustomFsrs ? '已启用个人拟合 34 维权重' : '官方默认 FSRS-7'}
@@ -596,41 +647,6 @@ export function SettingsView({
 
       <section className="panel">
         <div className="section-bar" style={{ fontSize: 14, color: 'var(--fg)', marginBottom: 14 }}>
-          <span>本机 Anki 只读导入</span>
-        </div>
-        <div className="field">
-          <label>collection.anki2 路径</label>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <input className="input" value={ankiPath} onChange={(e) => setAnkiPath(e.target.value)} />
-            <button
-              type="button"
-              className="btn"
-              onClick={async () => {
-                const picked = await ipc.pickAnkiCollection();
-                if (picked) setAnkiPath(picked);
-              }}
-            >
-              <FolderSearch size={14} />
-              浏览
-            </button>
-          </div>
-          <span className="field-help">
-            走 SQLite 只读在线备份解析,绝不锁死原 Anki 数据库;重复导入自动去重。
-          </span>
-        </div>
-        <button
-          type="button"
-          className="btn"
-          disabled={importingAnki}
-          onClick={() => onImportAnki(ankiPath)}
-        >
-          <Download size={14} />
-          {importingAnki ? '正在导入…' : '立即导入并保留 FSRS 进度'}
-        </button>
-      </section>
-
-      <section className="panel">
-        <div className="section-bar" style={{ fontSize: 14, color: 'var(--fg)', marginBottom: 14 }}>
           <span>声明式制卡扩展 (plugins/)</span>
           <button
             type="button"
@@ -762,6 +778,8 @@ export function SettingsView({
           保存并应用桥接状态
         </button>
       </section>
+        </div>
+      </details>
     </div>
   );
 }

@@ -800,12 +800,20 @@ pub fn split_card_in_deck(
     Ok(child_ids)
 }
 
-pub fn delete_card_from_deck(file_path: &Path, card_id: &str) -> CoreResult<bool> {
+pub struct RemovedCardBlock {
+    pub raw_block: String,
+    pub start_line: usize,
+}
+
+pub fn remove_card_block_from_deck(
+    file_path: &Path,
+    card_id: &str,
+) -> CoreResult<Option<RemovedCardBlock>> {
     let raw = fs::read_to_string(file_path)?;
     let lines: Vec<String> = raw.lines().map(String::from).collect();
     let target = format!("<!-- id: {} -->", card_id);
     let Some(start_idx) = lines.iter().position(|l| l.trim() == target) else {
-        return Ok(false);
+        return Ok(None);
     };
 
     let id_re = Regex::new(r"^<!--\s*id:\s*([a-zA-Z0-9_-]+)\s*-->$").unwrap();
@@ -830,6 +838,17 @@ pub fn delete_card_from_deck(file_path: &Path, card_id: &str) -> CoreResult<bool
         end_idx = i;
     }
 
+    let raw_block = lines[start_idx..=end_idx]
+        .iter()
+        .rev()
+        .skip_while(|l| l.trim().is_empty() || l.trim() == "---")
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+
     let mut next_lines = Vec::new();
     next_lines.extend_from_slice(&lines[..start_idx]);
     if end_idx + 1 < lines.len() {
@@ -840,5 +859,72 @@ pub fn delete_card_from_deck(file_path: &Path, card_id: &str) -> CoreResult<bool
         .replace_all(&next_lines.join("\n"), "\n\n")
         .into_owned();
     write_file_atomic(file_path, &format!("{}\n", cleaned.trim_end()))?;
-    Ok(true)
+    Ok(Some(RemovedCardBlock {
+        raw_block,
+        start_line: start_idx,
+    }))
+}
+
+pub fn restore_card_block_to_deck(
+    file_path: &Path,
+    deck_title: &str,
+    card_id: &str,
+    raw_block: &str,
+    preferred_line: usize,
+) -> CoreResult<()> {
+    let block = raw_block.trim();
+    if block.is_empty() {
+        return Err(CoreError::Validation("待恢复卡片内容为空。".into()));
+    }
+    if !file_path.exists() {
+        let title = if deck_title.trim().is_empty() {
+            "恢复的卡片"
+        } else {
+            deck_title.trim()
+        };
+        write_file_atomic(file_path, &format!("# {}\n\n{}\n", title, block))?;
+        return Ok(());
+    }
+
+    let raw = fs::read_to_string(file_path)?;
+    let target = format!("<!-- id: {} -->", card_id);
+    if raw.lines().any(|l| l.trim() == target) {
+        return Ok(());
+    }
+
+    let lines: Vec<String> = raw.lines().map(String::from).collect();
+    let id_re = Regex::new(r"^<!--\s*id:\s*([a-zA-Z0-9_-]+)\s*-->$").unwrap();
+
+    // Find a safe card boundary at or after preferred_line so we never split an existing card.
+    let mut insert_at = lines.len();
+    if preferred_line < lines.len() {
+        if let Some(pos) = (preferred_line..lines.len()).find(|&i| {
+            let t = lines[i].trim();
+            id_re.is_match(t) || (i > 0 && t.is_empty() && !lines[i - 1].trim().is_empty())
+        }) {
+            insert_at = pos;
+        }
+    }
+
+    let mut next_lines = Vec::new();
+    next_lines.extend_from_slice(&lines[..insert_at]);
+    if !next_lines.is_empty() && !next_lines.last().unwrap().trim().is_empty() {
+        next_lines.push(String::new());
+    }
+    next_lines.extend(block.lines().map(String::from));
+    if insert_at < lines.len() && !lines[insert_at].trim().is_empty() {
+        next_lines.push(String::new());
+    }
+    next_lines.extend_from_slice(&lines[insert_at..]);
+
+    let cleaned = Regex::new(r"\n{3,}")
+        .unwrap()
+        .replace_all(&next_lines.join("\n"), "\n\n")
+        .into_owned();
+    write_file_atomic(file_path, &format!("{}\n", cleaned.trim_end()))?;
+    Ok(())
+}
+
+pub fn delete_card_from_deck(file_path: &Path, card_id: &str) -> CoreResult<bool> {
+    Ok(remove_card_block_from_deck(file_path, card_id)?.is_some())
 }

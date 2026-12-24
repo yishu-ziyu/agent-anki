@@ -220,6 +220,11 @@ fn delete_card(state: State<'_, AppState>, card_id: String) -> Result<bool, Stri
 }
 
 #[tauri::command]
+fn restore_card(state: State<'_, AppState>, card_id: String) -> Result<CardWithState, String> {
+    state.ws.restore_card(&card_id).map_err(err_str)
+}
+
+#[tauri::command]
 fn get_deck_raw(state: State<'_, AppState>, deck_id: String) -> Result<RawDeckPayload, String> {
     state.ws.get_deck_raw_markdown(&deck_id).map_err(err_str)
 }
@@ -879,6 +884,10 @@ pub fn run() {
 
             // Native desktop vibrancy (macOS Sidebar NSVisualEffectView / Windows Mica)
             #[cfg(target_os = "macos")]
+            if std::env::var("AGENT_ANKI_BACKGROUND").is_ok() {
+                let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+            #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("main") {
                 use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial};
                 let _ = apply_vibrancy(&window, NSVisualEffectMaterial::Sidebar, None, None);
@@ -978,6 +987,7 @@ pub fn run() {
             critique_covered_sentence,
             update_card,
             delete_card,
+            restore_card,
             get_deck_raw,
             save_deck_raw,
             import_anki,

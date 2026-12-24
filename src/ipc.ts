@@ -98,6 +98,8 @@ export const ipc = {
 
   deleteCard: (cardId: string) => invoke<boolean>('delete_card', { cardId }),
 
+  restoreCard: (cardId: string) => invoke<CardWithState>('restore_card', { cardId }),
+
   getDeckRaw: (deckId: string) => invoke<RawDeckPayload>('get_deck_raw', { deckId }),
 
   saveDeckRaw: (deckId: string, content: string, expectedHash?: string) =>

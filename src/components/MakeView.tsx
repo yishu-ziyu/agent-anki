@@ -28,8 +28,11 @@ interface Kept {
 interface MakeViewProps {
   hasKimiKey: boolean;
   decks: DeckSummary[];
-  /** Set when a review is waiting where the user left it. */
-  onBackToReview?: () => void;
+  initialDeckId?: string;
+  backLabel?: string;
+  /** Set when stepping out of a review or a deck to make a card. */
+  onBack?: () => void;
+  onDeleteCard: (cardId: string, onRestored?: () => void) => Promise<void>;
   onDataChanged: () => Promise<unknown>;
   onToast: (msg: string, isErr?: boolean) => void;
 }
@@ -37,13 +40,22 @@ interface MakeViewProps {
 export function MakeView({
   hasKimiKey,
   decks,
-  onBackToReview,
+  initialDeckId,
+  backLabel,
+  onBack,
+  onDeleteCard,
   onDataChanged,
   onToast,
 }: MakeViewProps) {
   const [cloze, setCloze] = useState(false);
   const [newDeck, setNewDeck] = useState<string | null>(null);
-  const [picked, setPicked] = useState(() => localStorage.getItem(DECK_KEY) ?? DEFAULT_DECK);
+  const [picked, setPicked] = useState(() => initialDeckId ?? localStorage.getItem(DECK_KEY) ?? DEFAULT_DECK);
+  useEffect(() => {
+    if (initialDeckId) {
+      setPicked(initialDeckId);
+      localStorage.setItem(DECK_KEY, initialDeckId);
+    }
+  }, [initialDeckId]);
   const deckId = decks.some((d) => d.deckId === picked) ? picked : DEFAULT_DECK;
   const [text, setText] = useState('');
   const [cover, setCover] = useState<CoveredSentence | null>(null);
@@ -169,13 +181,10 @@ export function MakeView({
   };
 
   const takeBack = async (card: Kept) => {
-    try {
-      await ipc.deleteCard(card.id);
-      setKept((prev) => prev.filter((k) => k.id !== card.id));
-      await onDataChanged();
-    } catch (err) {
-      onToast(String(err), true);
-    }
+    await onDeleteCard(card.id, () => {
+      setKept((prev) => (prev.some((k) => k.id === card.id) ? prev : [card, ...prev]));
+    });
+    setKept((prev) => prev.filter((k) => k.id !== card.id));
   };
 
   useEffect(() => {
@@ -261,10 +270,10 @@ export function MakeView({
 
   return (
     <div className="page-wrap make">
-      {onBackToReview && (
-        <button type="button" className="btn btn-sm make-back" onClick={onBackToReview}>
+      {onBack && (
+        <button type="button" className="btn btn-sm make-back" onClick={onBack}>
           <ArrowLeft size={14} />
-          回到刚才那张，接着复习
+          {backLabel ?? '回到刚才那张，接着复习'}
         </button>
       )}
       <div hidden={cloze}>

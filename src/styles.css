@@ -3318,3 +3318,342 @@ button.mini-face {
   .face-tools small { display: none; }
   .question-form footer { padding-top: 12px; }
 }
+
+/* Home lecture entry strip & predictable deck actions */
+.home-lecture-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  margin-bottom: 28px;
+  border-radius: var(--r-lg, 14px);
+  background: var(--well);
+  box-shadow: var(--well-shadow);
+}
+
+.home-lecture-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.home-strip-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted-fg);
+}
+
+.home-lecture-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.home-lecture-title strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.home-lecture-title span {
+  font-size: 13px;
+  color: var(--muted-fg);
+}
+
+.deck-review-btn {
+  flex-shrink: 0;
+}
+
+.deck-done-tag {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--muted-fg);
+  padding: 0 8px;
+}
+
+.home-foot-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+/* Search highlight & clickable lecture source links */
+.card-row.highlighted {
+  border-color: var(--fg);
+  box-shadow: 0 0 0 2px rgb(20 20 20 / 0.1);
+}
+
+.dark .card-row.highlighted {
+  box-shadow: 0 0 0 2px rgb(240 240 240 / 0.16);
+}
+
+.source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  margin: -2px 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--well);
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.source-link:hover {
+  background: var(--accent);
+  border-color: var(--fg-soft);
+}
+
+.review-inline-edit {
+  margin: 0;
+}
+
+/* Lecture jump-back button & focused mark */
+.lecture-back-review {
+  flex-shrink: 0;
+}
+
+.lecture-bar .recite-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lecture-bar .recite-btn.active {
+  background: var(--primary);
+  color: var(--primary-fg);
+  border-color: var(--primary);
+}
+
+.mark.focused {
+  border-radius: 3px;
+  outline: 2px solid rgb(15 120 82);
+  outline-offset: 2px;
+  background: rgb(27 175 122 / 0.22);
+}
+
+.mini.focused {
+  border-color: var(--fg);
+  box-shadow: 0 0 0 1px var(--fg);
+}
+
+/* In-page occlusion covers on the live lecture canvas */
+.quiz-cover {
+  position: absolute;
+  border: 0;
+  padding: 0;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 180ms ease-out, box-shadow 180ms ease-out, opacity 180ms ease-out;
+}
+
+.quiz-cover.hidden {
+  background: #1d1d1c;
+  opacity: 1;
+}
+
+.quiz-cover.hidden:hover {
+  background: #333331;
+}
+
+.quiz-cover.hidden.now {
+  background: #123326;
+  opacity: 1;
+  box-shadow: 0 0 0 2.5px rgb(15 120 82);
+}
+
+.quiz-cover.revealed {
+  background: rgb(245 158 11 / 0.16);
+  box-shadow: 0 0 0 2px rgb(217 119 6 / 0.75);
+}
+
+.quiz-cover.known {
+  background: rgb(27 175 122 / 0.18);
+  box-shadow: none;
+}
+
+.quiz-cover.missed {
+  background: rgb(220 38 38 / 0.18);
+  box-shadow: 0 0 0 1.5px rgb(220 38 38 / 0.55);
+}
+
+.quiz-hud {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.quiz-hud-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--muted-fg);
+}
+
+.quiz-hud-head strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.quiz-card-box {
+  padding: 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quiz-card-box small {
+  font-size: 12px;
+  color: var(--muted-fg);
+}
+
+.quiz-card-text {
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--fg);
+}
+
+.quiz-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quiz-grade-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.quiz-drop-btn {
+  justify-content: center;
+  color: var(--muted-fg);
+}
+
+.quiz-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-fg);
+}
+
+.quiz-done {
+  padding: 16px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.quiz-done h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.quiz-done p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted-fg);
+}
+
+.quiz-done-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Toast with lossless undo action */
+.toast.with-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 8px 16px;
+}
+
+.toast-undo-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.16);
+  color: inherit;
+  font: 550 12.5px/1 var(--sans);
+  cursor: pointer;
+}
+
+.toast-undo-btn:hover {
+  background: rgb(255 255 255 / 0.26);
+}
+
+.toast-undo-btn .kbd {
+  background: rgb(255 255 255 / 0.16);
+  color: inherit;
+  border-color: transparent;
+}
+
+/* Collapsible advanced settings */
+.advanced-settings {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg, 14px);
+  background: var(--well);
+}
+
+.advanced-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 14px 18px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.advanced-summary::-webkit-details-marker {
+  display: none;
+}
+
+.advanced-summary small {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--muted-fg);
+}
+
+.advanced-body {
+  padding: 0 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+@media (max-width: 640px) {
+  .home-lecture-strip {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

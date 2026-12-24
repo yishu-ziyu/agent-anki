@@ -306,6 +306,18 @@ impl StateDb {
                 card_id TEXT NOT NULL UNIQUE
             );
 
+            -- Lossless delete undo snapshots (preserves raw markdown block, lecture anchor, and FSRS state)
+            CREATE TABLE IF NOT EXISTS deleted_card_snapshots (
+                card_id TEXT PRIMARY KEY,
+                deck_id TEXT NOT NULL,
+                deck_name TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                raw_block TEXT NOT NULL,
+                line_start INTEGER NOT NULL,
+                fsrs_json TEXT NOT NULL,
+                deleted_at TEXT NOT NULL
+            );
+
             CREATE VIRTUAL TABLE IF NOT EXISTS cards_fts USING fts5(
                 card_id UNINDEXED,
                 deck_id UNINDEXED,
@@ -2212,4 +2224,73 @@ impl StateDb {
 
         self.get_settings()
     }
+
+    pub fn save_deleted_card_snapshot(&self, snap: &DeletedCardSnapshot) -> CoreResult<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO deleted_card_snapshots
+             (card_id, deck_id, deck_name, file_path, raw_block, line_start, fsrs_json, deleted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                snap.card_id,
+                snap.deck_id,
+                snap.deck_name,
+                snap.file_path,
+                snap.raw_block,
+                snap.line_start as i64,
+                snap.fsrs_json,
+                snap.deleted_at,
+            ],
+        )?;
+        self.conn.execute(
+            "DELETE FROM deleted_card_snapshots
+             WHERE card_id NOT IN (
+                SELECT card_id FROM deleted_card_snapshots
+                ORDER BY deleted_at DESC LIMIT 100
+             )",
+            [],
+        )?;
+        Ok(())
+    }
+
+    pub fn take_deleted_card_snapshot(&self, card_id: &str) -> CoreResult<Option<DeletedCardSnapshot>> {
+        let snap = self
+            .conn
+            .query_row(
+                "SELECT card_id, deck_id, deck_name, file_path, raw_block, line_start, fsrs_json, deleted_at
+                 FROM deleted_card_snapshots WHERE card_id = ?1",
+                params![card_id],
+                |row| {
+                    Ok(DeletedCardSnapshot {
+                        card_id: row.get(0)?,
+                        deck_id: row.get(1)?,
+                        deck_name: row.get(2)?,
+                        file_path: row.get(3)?,
+                        raw_block: row.get(4)?,
+                        line_start: row.get::<_, i64>(5)?.max(0) as usize,
+                        fsrs_json: row.get(6)?,
+                        deleted_at: row.get(7)?,
+                    })
+                },
+            )
+            .optional()?;
+        if snap.is_some() {
+            self.conn.execute(
+                "DELETE FROM deleted_card_snapshots WHERE card_id = ?1",
+                params![card_id],
+            )?;
+        }
+        Ok(snap)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DeletedCardSnapshot {
+    pub card_id: String,
+    pub deck_id: String,
+    pub deck_name: String,
+    pub file_path: String,
+    pub raw_block: String,
+    pub line_start: usize,
+    pub fsrs_json: String,
+    pub deleted_at: String,
 }

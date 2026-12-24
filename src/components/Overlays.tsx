@@ -6,11 +6,11 @@ import { ipc } from '../ipc.js';
 export function SearchSpotlight({
   open,
   onClose,
-  onSelectDeck,
+  onSelectCard,
 }: {
   open: boolean;
   onClose: () => void;
-  onSelectDeck: (deckId: string, deckName: string) => void;
+  onSelectCard: (deckId: string, deckName: string, cardId: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -52,7 +52,7 @@ export function SearchSpotlight({
         <div className="spotlight-results">
           {!query.trim() ? (
             <div style={{ padding: '18px 12px', fontSize: 13, color: 'var(--muted-fg)' }}>
-              输入关键词，由本地 SQLite FTS5 引擎零延迟检索全部卡组。
+              输入关键词，直达匹配的卡片。
             </div>
           ) : hits.length === 0 ? (
             <div style={{ padding: '18px 12px', fontSize: 13, color: 'var(--muted-fg)' }}>
@@ -65,7 +65,7 @@ export function SearchSpotlight({
                 type="button"
                 className="spotlight-hit"
                 onClick={() => {
-                  onSelectDeck(h.deckId, h.deckName);
+                  onSelectCard(h.deckId, h.deckName, h.cardId);
                   onClose();
                 }}
               >

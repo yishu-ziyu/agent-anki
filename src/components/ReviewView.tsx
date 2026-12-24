@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, MessageSquare, RotateCcw, Send, Type, X } from '../icons.js';
+import { ArrowLeft, ArrowUpRight, Check, Edit, MessageSquare, RotateCcw, Send, Trash2, Type, X } from '../icons.js';
 import type {
   CardRewriteSuggestion,
   CardWithState,
@@ -15,8 +15,9 @@ import type { CjkFontName } from './SettingsView.js';
 
 interface ReviewViewProps {
   cards: CardWithState[];
-  /** Out of sight while the user makes a card; keys are not for this page then. */
+  /** Out of sight while the user makes a card or peeks at a lecture; keys are not for this page then. */
   paused: boolean;
+  refreshToken: number;
   passFailMode: boolean;
   cjkFont: CjkFontName;
   returnLabel: string;
@@ -25,6 +26,8 @@ interface ReviewViewProps {
   sessionSize: SessionSize;
   onContinue: () => void;
   onExit: () => void;
+  onOpenLecture: (file: string, page: number, cardId: string, quote?: string) => void;
+  onDeleteCard: (cardId: string, onRestored?: (card: CardWithState) => void) => Promise<void>;
   onToggleCjkFont: () => void;
   onGoSettings: () => void;
   onDataChanged: () => Promise<unknown>;
@@ -47,6 +50,7 @@ function isVolatileStale(stampedAt?: string | null, volatile?: boolean): boolean
 export function ReviewView({
   cards: initialCards,
   paused,
+  refreshToken,
   passFailMode,
   cjkFont,
   returnLabel,
@@ -55,18 +59,26 @@ export function ReviewView({
   sessionSize,
   onContinue,
   onExit,
+  onOpenLecture,
+  onDeleteCard,
   onToggleCjkFont,
   onGoSettings,
   onDataChanged,
   onToast,
 }: ReviewViewProps) {
   const [queue, setQueue] = useState<CardWithState[]>(initialCards);
+  const [retryLater, setRetryLater] = useState<CardWithState[]>([]);
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [history, setHistory] = useState<{ id: string; rating: ReviewRating }[]>([]);
   const [canUndo, setCanUndo] = useState(false);
   const [nudgeCard, setNudgeCard] = useState<CardWithState | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [editQ, setEditQ] = useState('');
+  const [editA, setEditA] = useState('');
+  const [editHint, setEditHint] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const [tutorOpen, setTutorOpen] = useState(false);
   const [tutorMsgs, setTutorMsgs] = useState<TutorMessage[]>([]);
@@ -83,8 +95,10 @@ export function ReviewView({
 
   useEffect(() => {
     setQueue(initialCards);
+    setRetryLater([]);
     setIndex(0);
     setRevealed(false);
+    setEditing(false);
     setTutorOpen(false);
     setTutorMsgs([]);
     setSuggestion(null);
@@ -95,10 +109,31 @@ export function ReviewView({
     shownAt.current = Date.now();
   }, [initialCards]);
 
-  // Time spent making a card is not time spent on this one.
+  // Time spent making a card or checking a lecture is not time spent on this card;
+  // also sync edits/deletions made while away so the review queue stays up to date.
   useEffect(() => {
-    if (!paused) shownAt.current = Date.now();
-  }, [paused]);
+    if (paused) return;
+    shownAt.current = Date.now();
+    let live = true;
+    void ipc
+      .getCards(undefined, 'all')
+      .then((all) => {
+        if (!live) return;
+        const byId = new Map(all.map((c) => [c.id, c]));
+        setQueue((prev) =>
+          prev.flatMap((c, i) => {
+            if (i < index) return [byId.get(c.id) ?? c];
+            const fresh = byId.get(c.id);
+            return fresh ? [fresh] : [];
+          })
+        );
+        setRetryLater((prev) => prev.flatMap((c) => (byId.has(c.id) ? [byId.get(c.id)!] : [])));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [paused, refreshToken]);
 
   const current = queue[index] ?? null;
   const activeCardIdRef = useRef<string | null>(current?.id ?? null);
@@ -114,6 +149,7 @@ export function ReviewView({
 
   const resetCardUi = () => {
     setRevealed(false);
+    setEditing(false);
     setTutorOpen(false);
     setTutorMsgs([]);
     setTutorInput('');
@@ -121,6 +157,60 @@ export function ReviewView({
     setSuggestion(null);
     setAppliedOnce(false);
     shownAt.current = Date.now();
+  };
+
+  const handleStartEdit = () => {
+    if (!current) return;
+    setEditQ(current.question);
+    setEditA(current.answer);
+    setEditHint(current.hint ?? '');
+    setEditing(true);
+    setRevealed(true);
+  };
+
+  const handleSaveInlineEdit = async () => {
+    if (!current || savingEdit) return;
+    if (!editQ.trim() || !editA.trim()) {
+      onToast('问题和答案不能为空', true);
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const updated = await ipc.updateCard(current.id, {
+        question: editQ.trim(),
+        answer: editA.trim(),
+        hint: editHint.trim(),
+      });
+      setQueue((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      setRetryLater((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      setEditing(false);
+      onToast('卡片已更新，复习进度不变');
+      void onDataChanged();
+    } catch (err) {
+      onToast(String(err), true);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDeleteCurrent = async () => {
+    if (!current) return;
+    const removedId = current.id;
+    const atIndex = index;
+    const wasRevealed = revealed;
+    await onDeleteCard(removedId, (restored) => {
+      setQueue((prev) => {
+        if (prev.some((c, i) => i >= atIndex && c.id === restored.id)) return prev;
+        const next = [...prev];
+        next.splice(Math.min(atIndex, next.length), 0, restored);
+        return next;
+      });
+      setIndex(atIndex);
+      setRevealed(wasRevealed);
+    });
+    setQueue((prev) => prev.filter((c, i) => i < atIndex || c.id !== removedId));
+    setRetryLater((prev) => prev.filter((c) => c.id !== removedId));
+    resetCardUi();
   };
 
   const handleGrade = async (rating: ReviewRating) => {
@@ -134,13 +224,27 @@ export function ReviewView({
 
       if (rating === 'again') {
         setNudgeCard(updated.isLeech ? updated : null);
-        setQueue((prev) => {
-          const next = [...prev];
-          next[index] = updated;
-          const insertAt = Math.min(next.length, index + 3);
-          next.splice(insertAt, 0, updated);
-          return next;
-        });
+        const remainingAhead = queue.length - 1 - index;
+        if (remainingAhead >= 2) {
+          setQueue((prev) => {
+            const next = [...prev];
+            next[index] = updated;
+            const insertAt = Math.min(next.length, index + 3);
+            next.splice(insertAt, 0, updated);
+            return next;
+          });
+        } else {
+          setQueue((prev) => {
+            const next = [...prev];
+            next[index] = updated;
+            return next;
+          });
+          setRetryLater((prev) =>
+            prev.some((c) => c.id === updated.id)
+              ? prev.map((c) => (c.id === updated.id ? updated : c))
+              : [...prev, updated]
+          );
+        }
       } else {
         setNudgeCard(null);
       }
@@ -165,12 +269,12 @@ export function ReviewView({
       setIndex(targetIdx);
       setHistory((h) => h.slice(0, -1));
       if (undone.card) {
-        // Drop the repeat that "没记住" queued, otherwise the card would show up twice.
         setQueue((prev) => {
           const next = prev.filter((c, i) => i <= targetIdx || c.id !== undone.card!.id);
           next[targetIdx] = undone.card!;
           return next;
         });
+        setRetryLater((prev) => prev.filter((c) => c.id !== undone.card!.id));
       }
       setRevealed(true);
       setCanUndo(false);
@@ -283,7 +387,7 @@ export function ReviewView({
 
   // Zero-lag keyboard review shortcuts
   useEffect(() => {
-    if (paused) return;
+    if (paused || editing) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -317,13 +421,44 @@ export function ReviewView({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  // A forgotten card comes back later in the queue, so count cards, not queue slots.
-  const left = new Set(queue.slice(index).map((c) => c.id));
+  // A forgotten card comes back later in the queue or in retryLater, so count cards, not queue slots.
+  const left = new Set([...queue.slice(index).map((c) => c.id), ...retryLater.map((c) => c.id)]);
   const done = new Set(history.map((h) => h.id).filter((id) => !left.has(id)));
   const total = left.size + done.size;
   const progressPct = total > 0 ? Math.round((done.size / total) * 100) : 100;
 
   if (!current) {
+    if (retryLater.length > 0) {
+      return (
+        <div className="review-wrap" hidden={paused}>
+          <header className="surface-bar clean" data-tauri-drag-region />
+          <div className="finish">
+            <h1 className="today-title">还有 {retryLater.length} 张没记住</h1>
+            <p className="today-sub">
+              先停两秒再重练这 {retryLater.length} 张，避免刚看完答案顺口背出来。
+            </p>
+            <div className="btn-row today-actions">
+              <button
+                type="button"
+                className="squish-btn today-start"
+                autoFocus
+                onClick={() => {
+                  setQueue(retryLater);
+                  setRetryLater([]);
+                  setIndex(0);
+                  resetCardUi();
+                }}
+              >
+                重练这 {retryLater.length} 张
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={onExit}>
+                {returnLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
     const forgotten = new Set(history.filter((h) => h.rating === 'again').map((h) => h.id)).size;
     const firstTry = done.size - forgotten;
     const next = sessionCount(sessionSize, dueLeft);
@@ -353,16 +488,19 @@ export function ReviewView({
   }
 
   const { group, name } = deckLabel(current.deckName);
+  const lectureFile = current.meta?.lecture;
+  const lecturePage = current.meta?.page;
   // Imported cards carry their own deck name as the source, which the top bar already shows.
   const source = current.source && current.source !== current.deckName ? current.source : null;
   const stampedAt = current.meta?.stampedAt;
+  const againHint = queue.length - 1 - index >= 2 ? '稍后再练' : '本组末重练';
   const grades: { rating: ReviewRating; label: string; interval: string; tone: string }[] = passFailMode
     ? [
-        { rating: 'again', label: '没记住', interval: index + 1 < queue.length ? '本轮再练' : '马上再练', tone: ' again' },
+        { rating: 'again', label: '没记住', interval: againHint, tone: ' again' },
         { rating: 'good', label: '记住了', interval: current.intervalPreview.good, tone: ' good' },
       ]
     : [
-        { rating: 'again', label: '没记住', interval: index + 1 < queue.length ? '本轮再练' : '马上再练', tone: ' again' },
+        { rating: 'again', label: '没记住', interval: againHint, tone: ' again' },
         { rating: 'hard', label: '吃力', interval: current.intervalPreview.hard, tone: '' },
         { rating: 'good', label: '记住了', interval: current.intervalPreview.good, tone: ' good' },
         { rating: 'easy', label: '轻松', interval: current.intervalPreview.easy, tone: '' },
@@ -382,9 +520,27 @@ export function ReviewView({
           {canUndo && (
             <button type="button" className="btn btn-sm btn-ghost" onClick={handleUndo}>
               <RotateCcw size={14} />
-              撤销 <span className="kbd">Z</span>
+              撤销评分 <span className="kbd">Z</span>
             </button>
           )}
+          <button
+            type="button"
+            className="icon-btn"
+            title="当场修改这张卡"
+            aria-label="修改这张卡"
+            onClick={() => (editing ? setEditing(false) : handleStartEdit())}
+          >
+            <Edit size={16} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            title="删除这张卡（可撤销）"
+            aria-label="删除这张卡"
+            onClick={() => void handleDeleteCurrent()}
+          >
+            <Trash2 size={16} />
+          </button>
           <button
             type="button"
             className="icon-btn"
@@ -413,46 +569,104 @@ export function ReviewView({
         <main className="review-stage">
           <div className="review-scroll" ref={scrollRef}>
             <article className="study-column selectable">
-              <MarkdownText
-                text={current.question}
-                className="study-question"
-                occlusion={current.meta?.io}
-                revealed={revealed}
-                cardKey={current.id}
-              />
-
-              {revealed && (
-                <div className="study-reveal">
-                  <div className="study-divider" />
+              {editing ? (
+                <div className="panel review-inline-edit">
+                  <div className="field">
+                    <label>问题</label>
+                    <textarea
+                      className="textarea"
+                      style={{ minHeight: 72 }}
+                      value={editQ}
+                      onChange={(e) => setEditQ(e.target.value)}
+                      autoFocus
+                    />
+                  </div>
+                  <div className="field">
+                    <label>答案</label>
+                    <textarea
+                      className="textarea"
+                      style={{ minHeight: 80 }}
+                      value={editA}
+                      onChange={(e) => setEditA(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>记忆提示（可选）</label>
+                    <input
+                      className="input"
+                      value={editHint}
+                      onChange={(e) => setEditHint(e.target.value)}
+                    />
+                  </div>
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="squish-btn btn-sm"
+                      disabled={savingEdit}
+                      onClick={() => void handleSaveInlineEdit()}
+                    >
+                      {savingEdit ? '正在保存…' : '保存修改（保留进度）'}
+                    </button>
+                    <button type="button" className="btn btn-sm" onClick={() => setEditing(false)}>
+                      取消
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
                   <MarkdownText
-                    text={current.answer}
-                    className="study-answer"
+                    text={current.question}
+                    className="study-question"
                     occlusion={current.meta?.io}
-                    revealed={true}
-                    cardKey={`${current.id}:ans`}
+                    revealed={revealed}
+                    cardKey={current.id}
                   />
 
-                  {current.hint && <div className="study-hint">{current.hint}</div>}
+                  {revealed && (
+                    <div className="study-reveal">
+                      <div className="study-divider" />
+                      <MarkdownText
+                        text={current.answer}
+                        className="study-answer"
+                        occlusion={current.meta?.io}
+                        revealed={true}
+                        cardKey={`${current.id}:ans`}
+                      />
 
-                  {(source || stampedAt) && (
-                    <div className="study-source">
-                      {source && <span>来源：{source}</span>}
-                      {stampedAt && (
-                        <span>
-                          记于 {stampedAt}
-                          {isVolatileStale(stampedAt, current.meta?.volatile) && '，已超过半年，留意是否过时'}
-                        </span>
+                      {current.hint && <div className="study-hint">{current.hint}</div>}
+
+                      {(lectureFile && lecturePage || source || stampedAt) && (
+                        <div className="study-source">
+                          {lectureFile && lecturePage ? (
+                            <button
+                              type="button"
+                              className="source-link"
+                              onClick={() => onOpenLecture(lectureFile, lecturePage, current.id, current.meta?.quote)}
+                            >
+                              来源：{source ?? `讲义第 ${lecturePage} 页`}
+                              <ArrowUpRight size={13} />
+                            </button>
+                          ) : (
+                            source && <span>来源：{source}</span>
+                          )}
+                          {stampedAt && (
+                            <span>
+                              记于 {stampedAt}
+                              {isVolatileStale(stampedAt, current.meta?.volatile) && '，已超过半年，留意是否过时'}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {hasKimiKey && !tutorOpen && (
+                        <button type="button" className="ask-line" onClick={() => setTutorOpen(true)}>
+                          <MessageSquare size={16} />
+                          没懂，聊一下 <span className="kbd">T</span>
+                        </button>
                       )}
                     </div>
                   )}
-
-                  {hasKimiKey && !tutorOpen && (
-                    <button type="button" className="ask-line" onClick={() => setTutorOpen(true)}>
-                      <MessageSquare size={16} />
-                      没懂，聊一下 <span className="kbd">T</span>
-                    </button>
-                  )}
-                </div>
+                </>
               )}
             </article>
 

@@ -7,12 +7,12 @@ use chrono::Utc;
 
 use crate::agent::{critique_covered_sentence, CardCritique, curate_with_agent_loop, preview_material_map, run_tutor_with_agent};
 use crate::anki_import::import_from_anki_collection;
-use crate::db::{default_anki_path, StateDb};
+use crate::db::{default_anki_path, DeletedCardSnapshot, StateDb};
 use crate::kimi::{extract_text_from_pdf_bytes, test_kimi_connection};
 use crate::markdown::{
-    append_cards_to_deck, delete_card_from_deck, resolve_safe_deck_path, scan_decks_dir,
-    sha256_text, split_card_in_deck, update_card_in_deck, write_file_atomic, NewCardInput,
-    ParsedDeckFile,
+    append_cards_to_deck, remove_card_block_from_deck, resolve_safe_deck_path,
+    restore_card_block_to_deck, scan_decks_dir, sha256_text, split_card_in_deck,
+    update_card_in_deck, write_file_atomic, NewCardInput, ParsedDeckFile,
 };
 use crate::media::{store_image_bytes, store_media_bytes, MediaKind};
 use crate::models::{
@@ -731,11 +731,52 @@ Source: Agent Anki 使用节奏\n";
         let Some(existing) = self.get_card_by_id(card_id)? else {
             return Ok(false);
         };
-        let ok = delete_card_from_deck(Path::new(&existing.card.file_path), card_id)?;
-        if ok {
-            self.sync_and_index(false)?;
+        let Some(removed) =
+            remove_card_block_from_deck(Path::new(&existing.card.file_path), card_id)?
+        else {
+            return Ok(false);
+        };
+        let snap = DeletedCardSnapshot {
+            card_id: existing.card.id.clone(),
+            deck_id: existing.card.deck_id.clone(),
+            deck_name: existing.card.deck_name.clone(),
+            file_path: existing.card.file_path.clone(),
+            raw_block: removed.raw_block,
+            line_start: removed.start_line,
+            fsrs_json: serde_json::to_string(&existing.fsrs)?,
+            deleted_at: Utc::now().to_rfc3339(),
+        };
+        {
+            let db = self.db.lock().unwrap();
+            db.save_deleted_card_snapshot(&snap)?;
         }
-        Ok(ok)
+        self.sync_and_index(false)?;
+        Ok(true)
+    }
+
+    pub fn restore_card(&self, card_id: &str) -> CoreResult<CardWithState> {
+        let _write_guard = self.write_lock.lock().unwrap();
+        let snap = {
+            let db = self.db.lock().unwrap();
+            db.take_deleted_card_snapshot(card_id)?
+        }
+        .ok_or_else(|| CoreError::NotFound("找不到可撤销的卡片记录。".into()))?;
+
+        let fsrs: crate::models::CardScheduleState = serde_json::from_str(&snap.fsrs_json)?;
+        restore_card_block_to_deck(
+            Path::new(&snap.file_path),
+            &snap.deck_name,
+            &snap.card_id,
+            &snap.raw_block,
+            snap.line_start,
+        )?;
+        {
+            let db = self.db.lock().unwrap();
+            db.upsert_card_state(&fsrs)?;
+        }
+        self.sync_and_index(false)?;
+        self.get_card_by_id(card_id)?
+            .ok_or_else(|| CoreError::NotFound("恢复卡片后未能读取。".into()))
     }
 
     pub fn get_deck_raw_markdown(&self, deck_id: &str) -> CoreResult<RawDeckPayload> {

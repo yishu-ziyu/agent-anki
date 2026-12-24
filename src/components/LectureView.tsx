@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { confirm } from '@tauri-apps/plugin-dialog';
-import { PagePractice } from './PagePractice.js';
-import { FileUp, X } from '../icons.js';
+import { ArrowLeft, Eye, EyeSlash, FileUp, Trash2, X } from '../icons.js';
 import { picturesUnder } from '../ink.js';
 import { ipc } from '../ipc.js';
 import { spanText, timesBefore, type Box, type PageText } from '../lectureText.js';
@@ -11,14 +9,26 @@ import { cardOf, PASS, stepsFor, UNFIT, WEIGHTS, type Step } from '../drill.js';
 import { linesToLearn, type Line } from '../recite.js';
 import { inTable, tableOn } from '../table.js';
 import { openLecture, type LectureDoc } from '../lectureDoc.js';
-import type { CardWithState, DrillPlan, Lecture, LectureMark, Region, StoredMediaRef } from '../types.js';
-import { LecturePage, type PageMark, type Picked } from './LecturePage.js';
+import type {
+  CardWithState,
+  DrillPlan,
+  Lecture,
+  LectureJump,
+  LectureMark,
+  Region,
+  StoredMediaRef,
+} from '../types.js';
+import { LecturePage, type PageMark, type PageOcclusion, type Picked } from './LecturePage.js';
 import { Drill, WeightPicker, type DrillCover } from './Drill.js';
-import { normalizeMediaUrl } from './MarkdownText.js';
+import { MarkdownText, normalizeMediaUrl } from './MarkdownText.js';
 
 interface LectureViewProps {
   hasKimiKey: boolean;
+  jumpTarget?: LectureJump | null;
+  backToReview?: () => void;
+  refreshToken: number;
   onReview: (deckId: string, file: string) => void;
+  onDeleteCard: (cardId: string, onRestored?: () => void) => Promise<void>;
   onDataChanged: () => Promise<unknown>;
   onToast: (msg: string, isErr?: boolean) => void;
 }
@@ -60,6 +70,16 @@ interface Round extends Tally {
   practice: Practice;
 }
 
+interface PageQuiz {
+  page: number;
+  keys: string[];
+  index: number;
+  states: Record<string, 'hidden' | 'revealed' | 'known' | 'missed'>;
+  knownCount: number;
+  missedKeys: string[];
+  droppedCount: number;
+}
+
 const weightKey = (file: string, page: number) => `aa:drill:${file}:${page}`;
 
 const toItem = (card: CardWithState): Item => ({
@@ -79,10 +99,20 @@ const words = (() => {
   return (s: string) => Array.from(cutter.segment(s), (w) => ({ text: w.segment, at: w.index, solid: !!w.isWordLike }));
 })();
 
-export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: LectureViewProps) {
+export function LectureView({
+  hasKimiKey,
+  jumpTarget,
+  backToReview,
+  refreshToken,
+  onReview,
+  onDeleteCard,
+  onDataChanged,
+  onToast,
+}: LectureViewProps) {
   const [lectures, setLectures] = useState<Lecture[] | null>(null);
-  const [file, setFile] = useState<string | null>(null);
-  const [selfTest, setSelfTest] = useState<{page: number; cards: CardWithState[]} | null>(null);
+  const [file, setFile] = useState<string | null>(jumpTarget?.file ?? null);
+  const [pageQuiz, setPageQuiz] = useState<PageQuiz | null>(null);
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [doc, setDoc] = useState<LectureDoc | null>(null);
@@ -90,7 +120,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
   const [items, setItems] = useState<Item[]>([]);
   const [active, setActive] = useState<string | null>(null);
   const [flipped, setFlipped] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(jumpTarget?.page ?? 1);
   const [width, setWidth] = useState(0);
   const [practice, setPractice] = useState<Practice | null>(null);
   const [planning, setPlanning] = useState(false);
@@ -104,6 +134,8 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
   itemsNow.current = items;
   const fileNow = useRef(file);
   fileNow.current = file;
+  const pendingJumpRef = useRef<LectureJump | null>(jumpTarget ?? null);
+  const appliedJumpNonceRef = useRef<number>(-1);
 
   const lecture = lectures?.find((l) => l.file === file) ?? null;
 
@@ -117,11 +149,29 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     setFile(l.file);
   }, []);
 
+  const loadLectureCards = useCallback(async (lectureFile: string) => {
+    const cards = await ipc.getCards(undefined, 'all');
+    if (fileNow.current !== lectureFile) return;
+    const saved = cards.filter((c) => c.meta?.lecture === lectureFile).map(toItem).reverse();
+    setItems((prev) => {
+      const pending = prev.filter((i) => !i.card);
+      return [...pending, ...saved];
+    });
+  }, []);
+
   useEffect(() => {
     void ipc
       .listLectures()
       .then((all) => {
         setLectures(all);
+        if (pendingJumpRef.current) {
+          const hit = all.find((l) => l.file === pendingJumpRef.current!.file);
+          if (hit) {
+            localStorage.setItem(LAST, hit.file);
+            setFile(hit.file);
+            return;
+          }
+        }
         const last = all.find((l) => l.file === localStorage.getItem(LAST)) ?? all[0];
         if (last) setFile(last.file);
       })
@@ -130,6 +180,19 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
         onToast(String(err), true);
       });
   }, [onToast]);
+
+  useEffect(() => {
+    if (!jumpTarget || jumpTarget.nonce === appliedJumpNonceRef.current) return;
+    pendingJumpRef.current = jumpTarget;
+    localStorage.setItem(LAST, jumpTarget.file);
+    localStorage.setItem(pageKey(jumpTarget.file), String(jumpTarget.page));
+    setPageQuiz(null);
+    setPractice(null);
+    if (fileNow.current !== jumpTarget.file) {
+      setDoc(null);
+      setFile(jumpTarget.file);
+    }
+  }, [jumpTarget]);
 
   const bringIn = useCallback(
     async (get: () => Promise<Lecture | null>) => {
@@ -158,17 +221,18 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     let opened: LectureDoc | null = null;
     setDoc(null);
     placed.current = null;
-    setPage(1);
+    setPage(pendingJumpRef.current?.file === lecture.file ? pendingJumpRef.current.page : 1);
     setFailed(false);
     setUnfit(null);
-    setSelfTest(null);
+    setPageQuiz(null);
     setItems([]);
     setActive(null);
+    setFocusedKey(null);
     setPractice(null);
     setRound(null);
     void (async () => {
       try {
-        const [bytes, cards] = await Promise.all([ipc.readLecture(lecture.file), ipc.getCards(lecture.title, 'all')]);
+        const [bytes, cards] = await Promise.all([ipc.readLecture(lecture.file), ipc.getCards(undefined, 'all')]);
         if (!live) return;
         opened = await openLecture(lecture.file, bytes);
         const first = await opened.page(1);
@@ -176,7 +240,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
         setRatio(first.height / first.width);
         setItems(cards.filter((c) => c.meta?.lecture === lecture.file).map(toItem).reverse());
         setDoc(opened);
-      } catch (err) {
+      } catch {
         if (live) setFailed(true);
       }
     })();
@@ -185,6 +249,12 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
       opened?.close();
     };
   }, [lecture?.file, attempt]);
+
+  // Keep highlights & tray cards live when a card is edited/restored outside or via toast Undo.
+  useEffect(() => {
+    if (!file || !doc) return;
+    void loadLectureCards(file);
+  }, [refreshToken, file, doc, loadLectureCards]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -202,12 +272,17 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
   useEffect(() => {
     const el = scroller.current;
     if (!el || !doc || !width || !file) return;
+    const pending = pendingJumpRef.current?.file === file ? pendingJumpRef.current : null;
     const last = Number(localStorage.getItem(pageKey(file)));
-    const initial = last > 1 && last <= doc.pageCount ? last : 1;
+    const targetPage = pending ? pending.page : last > 1 && last <= doc.pageCount ? last : 1;
+    const initial = Math.max(1, Math.min(doc.pageCount, targetPage));
     placed.current = file;
     goTo(initial, 'instant');
-    let current = 0;
-    // Read the page at the top of the viewport, independent of observer callback order.
+    setPage(initial);
+    lookingAt(initial);
+    localStorage.setItem(pageKey(file), String(initial));
+
+    let current = initial;
     const track = () => {
       if (placed.current !== file || fileNow.current !== file) return;
       const edge = el.getBoundingClientRect().top + Math.min(60, el.clientHeight * 0.15);
@@ -224,10 +299,30 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
       lookingAt(n);
       localStorage.setItem(pageKey(file), String(n));
     };
-    track();
     el.addEventListener('scroll', track);
     return () => el.removeEventListener('scroll', track);
   }, [doc, width, file, goTo]);
+
+  // Apply jump highlight (works both on initial load and when already on the same lecture).
+  useEffect(() => {
+    const pending = pendingJumpRef.current;
+    if (!pending || !doc || !width || file !== pending.file) return;
+    if (appliedJumpNonceRef.current === pending.nonce) return;
+    appliedJumpNonceRef.current = pending.nonce;
+    const safePage = Math.max(1, Math.min(doc.pageCount, pending.page));
+    goTo(safePage, 'instant');
+    setPage(safePage);
+    localStorage.setItem(pageKey(file), String(safePage));
+    const hit =
+      (pending.cardId && items.find((i) => i.card?.id === pending.cardId)) ||
+      (pending.quote && items.find((i) => i.page === safePage && i.quote === pending.quote)) ||
+      items.find((i) => i.page === safePage);
+    if (hit) {
+      setFocusedKey(hit.key);
+      setActive(hit.key);
+    }
+    pendingJumpRef.current = null;
+  }, [doc, width, file, items, goTo, jumpTarget]);
 
   const patch = (key: string, next: Partial<Item>) =>
     setItems((all) => all.map((i) => (i.key === key ? { ...i, ...next } : i)));
@@ -291,6 +386,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     itemsNow.current = [item, ...itemsNow.current];
     setItems((all) => [item, ...all]);
     setActive(item.key);
+    setFocusedKey(null);
     setFlipped(null);
     return item;
   };
@@ -299,12 +395,10 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     itemsNow.current = itemsNow.current.filter((i) => i.key !== item.key);
     setItems((all) => all.filter((i) => i.key !== item.key));
     if (!item.card) return;
-    try {
-      await ipc.deleteCard(item.card.id);
-      await onDataChanged();
-    } catch (err) {
-      onToast(String(err), true);
-    }
+    const lectureFile = file!;
+    await onDeleteCard(item.card.id, () => {
+      void loadLectureCards(lectureFile);
+    });
   };
 
   const tap = (from: Picked) => {
@@ -363,7 +457,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     }
   };
 
-  /** Start a round. A weight the page has nothing for is skipped. */
+  /** Start an AI drill round. */
   const begin = (on: Omit<Practice, 'weight' | 'steps'>, wanted: number) => {
     const weight = [wanted, 0, 1, 2].find((w) => stepsFor(on.plan, on, w).length);
     if (weight === undefined) return setUnfit({ page: on.page, kind: on.plan.kind });
@@ -371,7 +465,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     localStorage.setItem(weightKey(file!, on.page), String(weight));
     setActive(null);
     setRound(null);
-    // What was covered on the page practised before does not fit this one.
+    setPageQuiz(null);
     setCovered(NO_COVER);
     tally.current = { asked: 0, right: 0, had: 0, made: 0 };
     setPractice({ ...on, weight, steps: stepsFor(on.plan, on, weight) });
@@ -403,7 +497,6 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     }
   };
 
-  /** A missed one becomes a card at once, so that leaving halfway loses nothing. */
   const answered = async (step: Step, right: boolean) => {
     const { page: n, text } = practice!;
     const count = tally.current;
@@ -451,7 +544,135 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     return map;
   }, [items]);
 
-  const pageCards = (byPage.get(page) ?? []).flatMap((i) => i.card ? [i.card] : []);
+  const pageReadyItems = useMemo(
+    () => (byPage.get(page) ?? []).filter((i) => i.state === 'done' && i.card),
+    [byPage, page]
+  );
+
+  const startPageQuiz = useCallback(
+    (targetPage: number, list: Item[]) => {
+      if (!list.length) return;
+      const keys = list.map((i) => i.key);
+      const states: PageQuiz['states'] = {};
+      for (const k of keys) states[k] = 'hidden';
+      setActive(null);
+      setFocusedKey(null);
+      setPageQuiz({
+        page: targetPage,
+        keys,
+        index: 0,
+        states,
+        knownCount: 0,
+        missedKeys: [],
+        droppedCount: 0,
+      });
+      goTo(targetPage, 'instant');
+    },
+    [goTo]
+  );
+
+  const quizCurrentKey = pageQuiz ? (pageQuiz.keys[pageQuiz.index] ?? null) : null;
+  const quizCurrentItem = quizCurrentKey ? items.find((i) => i.key === quizCurrentKey) ?? null : null;
+  const quizCurrentState = quizCurrentKey && pageQuiz ? pageQuiz.states[quizCurrentKey] : undefined;
+
+  const revealQuizKey = useCallback((key: string) => {
+    setPageQuiz((q) => {
+      if (!q) return q;
+      const idx = q.keys.indexOf(key);
+      if (idx < 0) return q;
+      return {
+        ...q,
+        index: idx,
+        states: {
+          ...q.states,
+          [key]: q.states[key] === 'hidden' ? 'revealed' : q.states[key],
+        },
+      };
+    });
+  }, []);
+
+  const gradeQuizItem = useCallback((outcome: 'known' | 'missed') => {
+    setPageQuiz((q) => {
+      if (!q) return q;
+      const key = q.keys[q.index];
+      if (!key) return q;
+      const nextStates: PageQuiz['states'] = { ...q.states, [key]: outcome };
+      let nextIdx = q.keys.findIndex((k, idx) => idx > q.index && (nextStates[k] === 'hidden' || nextStates[k] === 'revealed'));
+      if (nextIdx < 0) {
+        nextIdx = q.keys.findIndex((k) => nextStates[k] === 'hidden' || nextStates[k] === 'revealed');
+      }
+      const nextMissed = outcome === 'missed'
+        ? (q.missedKeys.includes(key) ? q.missedKeys : [...q.missedKeys, key])
+        : q.missedKeys.filter((k) => k !== key);
+      return {
+        ...q,
+        index: nextIdx < 0 ? q.keys.length : nextIdx,
+        states: nextStates,
+        knownCount: outcome === 'known' ? q.knownCount + 1 : q.knownCount,
+        missedKeys: nextMissed,
+      };
+    });
+  }, []);
+
+  const dropQuizItem = useCallback(async () => {
+    if (!pageQuiz || !quizCurrentItem) return;
+    const key = quizCurrentItem.key;
+    await drop(quizCurrentItem);
+    setPageQuiz((q) => {
+      if (!q) return q;
+      const remaining = q.keys.filter((k) => k !== key);
+      const nextStates = { ...q.states };
+      delete nextStates[key];
+      const nextMissed = q.missedKeys.filter((k) => k !== key);
+      const nextIdx = remaining.findIndex((k) => nextStates[k] === 'hidden' || nextStates[k] === 'revealed');
+      return {
+        ...q,
+        keys: remaining,
+        index: nextIdx < 0 ? remaining.length : nextIdx,
+        states: nextStates,
+        missedKeys: nextMissed,
+        droppedCount: q.droppedCount + 1,
+      };
+    });
+  }, [pageQuiz, quizCurrentItem]);
+
+  // Keyboard shortcuts during in-page occlusion self-test
+  useEffect(() => {
+    if (!pageQuiz) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPageQuiz(null);
+      } else if (e.code === 'Space' && quizCurrentKey && quizCurrentState === 'hidden') {
+        e.preventDefault();
+        revealQuizKey(quizCurrentKey);
+      } else if (quizCurrentState === 'revealed' && e.key === '1') {
+        e.preventDefault();
+        gradeQuizItem('missed');
+      } else if (quizCurrentState === 'revealed' && e.key === '2') {
+        e.preventDefault();
+        gradeQuizItem('known');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pageQuiz, quizCurrentKey, quizCurrentState, revealQuizKey, gradeQuizItem]);
+
+  const occlusionFor = useCallback(
+    (pageNum: number): PageOcclusion | undefined => {
+      if (!pageQuiz || pageQuiz.page !== pageNum) return undefined;
+      return {
+        activeKey: quizCurrentKey,
+        states: pageQuiz.states,
+        onRevealKey: revealQuizKey,
+      };
+    },
+    [pageQuiz, quizCurrentKey, revealQuizKey]
+  );
+
   const due = items.filter((i) => i.card?.isDue).length;
   const pick = () => void bringIn(ipc.pickLecture);
 
@@ -467,23 +688,41 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
   return (
     <div className="lecture">
       <div className="lecture-bar" data-tauri-drag-region>
+        {backToReview && (
+          <button type="button" className="btn btn-sm lecture-back-review" onClick={backToReview}>
+            <ArrowLeft size={14} />
+            回到复习
+          </button>
+        )}
         <select
           className="lecture-name"
           aria-label="换一份讲义"
           value={file ?? ''}
-          disabled={!!practice}
+          disabled={!!practice || !!pageQuiz}
           onChange={(e) => open(lectures!.find((l) => l.file === e.target.value)!)}
         >
           {lectures?.map((l) => (
             <option key={l.file} value={l.file}>{l.title}</option>
           ))}
         </select>
-        {doc && !practice && pageCards.length > 0 && (
-          <button type="button" className="recite-btn" onClick={() => setSelfTest({ page, cards: pageCards })}>
-            自测本页 {pageCards.length} 张
+        {doc && !practice && (pageQuiz || pageReadyItems.length > 0) && (
+          <button
+            type="button"
+            className={`recite-btn${pageQuiz ? ' active' : ''}`}
+            onClick={() => (pageQuiz ? setPageQuiz(null) : startPageQuiz(page, pageReadyItems))}
+          >
+            {pageQuiz ? (
+              <>
+                <Eye size={14} /> 退出自测
+              </>
+            ) : (
+              <>
+                <EyeSlash size={14} /> 遮住本页考自己 ({pageReadyItems.length})
+              </>
+            )}
           </button>
         )}
-        {doc && hasKimiKey && (
+        {doc && hasKimiKey && !pageQuiz && (
           <button
             type="button"
             className="recite-btn"
@@ -491,10 +730,10 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
             disabled={planning}
             onClick={() => (practice ? finish() : void startPractice())}
           >
-            {practice ? '不练了' : planning ? '正在挑考什么…' : '考我这页'}
+            {practice ? '不练了' : planning ? '正在挑考什么…' : 'AI 考我这页'}
           </button>
         )}
-        {doc && !practice && (
+        {doc && !practice && !pageQuiz && (
           <label className="lecture-count">
             <input
               key={page}
@@ -538,6 +777,8 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
               ratio={ratio}
               marks={practice?.page === i + 1 ? NONE : (byPage.get(i + 1) ?? NONE)}
               cover={practice?.page === i + 1 ? covered : undefined}
+              occlusion={occlusionFor(i + 1)}
+              focusedKey={focusedKey}
               activeKey={active}
               onTap={onTap}
               onBlank={onBlank}
@@ -547,7 +788,6 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
           ))}
       </div>
 
-      {selfTest && <PagePractice {...selfTest} onClose={() => setSelfTest(null)} />}
       <section className="tray" aria-label="做好的卡" aria-live="polite">
         {practice ? (
           <Drill
@@ -559,10 +799,126 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
             onAnswer={(step, right) => void answered(step, right)}
             onDone={finish}
           />
+        ) : pageQuiz ? (
+          <div className="quiz-hud">
+            <div className="quiz-hud-head">
+              <strong>第 {pageQuiz.page} 页 · 原地自测</strong>
+              {quizCurrentItem && (
+                <span>
+                  {pageQuiz.index + 1} / {pageQuiz.keys.length}
+                </span>
+              )}
+            </div>
+
+            {quizCurrentItem ? (
+              <>
+                <div className="quiz-card-box">
+                  <small>
+                    {quizCurrentState === 'hidden'
+                      ? '看左侧讲义高亮盖住的地方，先在心里回忆'
+                      : '已揭开原文，对照核对'}
+                  </small>
+                  {quizCurrentItem.card?.meta?.io ? (
+                    <span className="mini-picture">
+                      <img src={normalizeMediaUrl(quizCurrentItem.card.meta.io.image)} alt="" />
+                      {quizCurrentState === 'hidden' &&
+                        quizCurrentItem.card.meta.io.masks.map((m) => (
+                          <i
+                            key={m.id}
+                            style={{
+                              left: `${(m.rect[0] / quizCurrentItem.card!.meta!.io!.size[0]) * 100}%`,
+                              top: `${(m.rect[1] / quizCurrentItem.card!.meta!.io!.size[1]) * 100}%`,
+                              width: `${(m.rect[2] / quizCurrentItem.card!.meta!.io!.size[0]) * 100}%`,
+                              height: `${(m.rect[3] / quizCurrentItem.card!.meta!.io!.size[1]) * 100}%`,
+                            }}
+                          />
+                        ))}
+                    </span>
+                  ) : (
+                    <MarkdownText
+                      text={
+                        quizCurrentState === 'hidden'
+                          ? (quizCurrentItem.card?.question ?? quizCurrentItem.quote)
+                          : (quizCurrentItem.blank ?? quizCurrentItem.card?.answer ?? '')
+                      }
+                      className="quiz-card-text"
+                    />
+                  )}
+                </div>
+
+                {quizCurrentState === 'hidden' ? (
+                  <button
+                    type="button"
+                    className="squish-btn tray-start"
+                    onClick={() => revealQuizKey(quizCurrentItem.key)}
+                  >
+                    揭开核对 <span className="kbd">空格</span>
+                  </button>
+                ) : (
+                  <div className="quiz-actions">
+                    <div className="quiz-grade-row">
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => gradeQuizItem('missed')}
+                      >
+                        没想起 <span className="kbd">1</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="squish-btn"
+                        onClick={() => gradeQuizItem('known')}
+                      >
+                        想起来了 <span className="kbd">2</span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost quiz-drop-btn"
+                      onClick={() => void dropQuizItem()}
+                    >
+                      <Trash2 size={13} />
+                      已经很熟，移出以后复习
+                    </button>
+                  </div>
+                )}
+
+                <p className="quiz-note">直接点左侧讲义里的黑色遮挡块也能揭开；原地自测不改动复习时间。</p>
+              </>
+            ) : (
+              <div className="quiz-done">
+                <h3>这一页过完了</h3>
+                <p>
+                  想起来 {pageQuiz.knownCount} 处
+                  {pageQuiz.missedKeys.length > 0 && `，没想起 ${pageQuiz.missedKeys.length} 处`}
+                  {pageQuiz.droppedCount > 0 && `，移出熟卡 ${pageQuiz.droppedCount} 处`}。
+                </p>
+                <div className="quiz-done-actions">
+                  {pageQuiz.missedKeys.length > 0 && (
+                    <button
+                      type="button"
+                      className="squish-btn tray-start"
+                      onClick={() => {
+                        const retryItems = pageQuiz.missedKeys
+                          .map((k) => items.find((i) => i.key === k))
+                          .filter((i): i is Item => Boolean(i));
+                        startPageQuiz(pageQuiz.page, retryItems);
+                      }}
+                    >
+                      只重练没想起的 {pageQuiz.missedKeys.length} 处
+                    </button>
+                  )}
+                  <button type="button" className="btn tray-start" onClick={() => setPageQuiz(null)}>
+                    回到阅读
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         ) : (
         <>
         {items.length === 0 && doc && !round && unfit?.page !== page && (
-          <p className="tray-empty">{hasKimiKey ? '点一句，自动出题。' : '点一句，再选要背的词。'}<br />也可以直接划字挖空，或框选图片。<br />做好卡片，就能自测这一页。</p>
+          <p className="tray-empty">{hasKimiKey ? '点一句，自动出题。' : '划选要背的词，或点一句再选词。'}<br />也可以拖框遮住图片。<br />标完重点后，点上方「遮住本页考自己」直接在原页回忆。</p>
         )}
         {unfit?.page === page && (
           <p className="tray-unfit" role="status">
@@ -572,7 +928,11 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
         )}
         {round && <RoundEnd round={round} onAgain={(w) => begin(round.practice, w)} />}
         {due > 0 && (
-          <button type="button" className={round ? 'recite-btn tray-due' : 'squish-btn tray-start'} onClick={() => onReview(lecture!.title, lecture!.file)}>
+          <button
+            type="button"
+            className={round ? 'recite-btn tray-due' : 'squish-btn tray-start'}
+            onClick={() => onReview(lecture!.deckId, lecture!.file)}
+          >
             复习本讲义 · {due} 张
           </button>
         )}
@@ -581,20 +941,17 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
             <TrayCard
               key={i.key}
               item={i}
+              focused={focusedKey === i.key}
               back={flipped === i.key}
               onFlip={() => {
                 setFlipped((f) => (f === i.key ? null : i.key));
                 setActive(i.key);
+                setFocusedKey(i.key);
                 if (i.page !== page) goTo(i.page);
               }}
               onHide={(word, at) => void hide(i, word, timesBefore(i.quote, word, at))}
               onCover={(rect) => void cover(i, rect)}
-              onDrop={async () => {
-                if (i.card && !(await confirm('删除这张卡？讲义原文会保留。', {
-                  title: '删除卡片', kind: 'warning', okLabel: '删除', cancelLabel: '取消',
-                }))) return;
-                await drop(i);
-              }}
+              onDrop={() => void drop(i)}
             />
           ))}
         </div>
@@ -643,6 +1000,7 @@ function RoundEnd({ round, onAgain }: { round: Round; onAgain: (weight: number) 
 
 interface TrayCardProps {
   item: Item;
+  focused?: boolean;
   back: boolean;
   onFlip: () => void;
   onHide: (word: string, at: number) => void;
@@ -650,7 +1008,7 @@ interface TrayCardProps {
   onDrop: () => void;
 }
 
-function TrayCard({ item, back, onFlip, onHide, onCover, onDrop }: TrayCardProps) {
+function TrayCard({ item, focused, back, onFlip, onHide, onCover, onDrop }: TrayCardProps) {
   const { card, state, image } = item;
   const io = card?.meta?.io;
   let body;
@@ -670,7 +1028,7 @@ function TrayCard({ item, back, onFlip, onHide, onCover, onDrop }: TrayCardProps
   else
     body = (
       <button type="button" className={`mini-face${back ? ' back' : ''}`} onClick={onFlip}>
-        <small>{back ? '答案' : '先想一下，再点开'}</small>
+        <small>第 {item.page} 页 · {back ? '答案' : '先想一下，再点开'}</small>
         {io ? (
           <span className="mini-picture">
             <img src={normalizeMediaUrl(io.image)} alt="" />
@@ -695,9 +1053,9 @@ function TrayCard({ item, back, onFlip, onHide, onCover, onDrop }: TrayCardProps
       </button>
     );
   return (
-    <div className="mini">
+    <div className={`mini${focused ? ' focused' : ''}`}>
       {body}
-      <button type="button" className="icon-btn mini-x" aria-label="不要这张" onClick={onDrop}>
+      <button type="button" className="icon-btn mini-x" title="移出复习（可撤销）" aria-label="不要这张" onClick={onDrop}>
         <X size={14} />
       </button>
     </div>

@@ -35,6 +35,7 @@ const ANSWER_CHARS: usize = 120;
 pub struct Lecture {
     pub file: String,
     pub title: String,
+    pub deck_id: String,
     pub opened_at: i64,
 }
 
@@ -112,6 +113,32 @@ fn title_of(file: &str) -> String {
         .trim_end_matches("-compressed")
         .trim();
     if title.is_empty() { stem } else { title }.to_string()
+}
+
+/// Unique deck identifier per lecture file so same-title files with different extensions
+/// or suffixes never mix cards into the same markdown deck.
+pub fn lecture_deck_id(file: &str) -> String {
+    format!("讲义/{}", file)
+}
+
+fn lecture_deck_title(file: &str) -> String {
+    let title = title_of(file);
+    let stem = Path::new(file)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(file);
+    let ext = Path::new(file)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_uppercase();
+    let compressed = stem != title;
+    match (compressed, ext.is_empty()) {
+        (true, false) => format!("讲义 / {} (压缩版 {})", title, ext),
+        (true, true) => format!("讲义 / {} (压缩版)", title),
+        (false, false) => format!("讲义 / {} ({})", title, ext),
+        (false, true) => format!("讲义 / {}", title),
+    }
 }
 
 /// Mark `blank` inside `quote` with the deck format's `[…]`, or say it is not there.
@@ -233,7 +260,12 @@ impl Workspace {
             }
             file = format!("{stem} {n}.{ext}");
         }
-        Ok(Lecture { title: title_of(&file), file, opened_at: 0 })
+        Ok(Lecture {
+            title: title_of(&file),
+            deck_id: lecture_deck_id(&file),
+            file,
+            opened_at: 0,
+        })
     }
 
     pub fn list_lectures(&self) -> CoreResult<Vec<Lecture>> {
@@ -254,7 +286,12 @@ impl Workspace {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(0);
-            found.push(Lecture { title: title_of(&file), file, opened_at });
+            found.push(Lecture {
+                title: title_of(&file),
+                deck_id: lecture_deck_id(&file),
+                file,
+                opened_at,
+            });
         }
         found.sort_by(|a, b| b.opened_at.cmp(&a.opened_at));
         Ok(found)
@@ -299,7 +336,8 @@ impl Workspace {
         draft: Option<QuestionDraft>,
     ) -> CoreResult<CardWithState> {
         self.lecture_path(&mark.lecture)?;
-        let title = title_of(&mark.lecture);
+        let deck_id = lecture_deck_id(&mark.lecture);
+        let deck_title = lecture_deck_title(&mark.lecture);
         let mark = LectureMark {
             quote: one_line(&mark.quote),
             blank: mark.blank.as_deref().map(one_line).filter(|s| !s.is_empty()),
@@ -328,7 +366,7 @@ impl Workspace {
             meta: Some(CardMeta { v: 1, extra: mark.into_extra()?, ..Default::default() }),
         };
         let _write_guard = self.write_lock.lock().unwrap();
-        let ids = append_cards_to_deck(&self.decks_dir, &title, &title, &[input])?;
+        let ids = append_cards_to_deck(&self.decks_dir, &deck_id, &deck_title, &[input])?;
         self.sync_and_index(false)?;
         self.get_card_by_id(&ids[0])?
             .ok_or_else(|| CoreError::NotFound("写入卡片后未能读取".into()))
@@ -342,11 +380,12 @@ impl Workspace {
         masks: Vec<OcclusionMask>,
     ) -> CoreResult<Vec<CardWithState>> {
         self.lecture_path(&mark.lecture)?;
-        let title = title_of(&mark.lecture);
+        let deck_id = lecture_deck_id(&mark.lecture);
+        let deck_title = lecture_deck_title(&mark.lecture);
         let source = mark.source();
         self.add_occlusion_cards(
-            &title,
-            Some(&title),
+            &deck_id,
+            Some(&deck_title),
             image_file,
             image_size,
             "盖住的地方是什么？",
@@ -483,6 +522,134 @@ mod tests {
         assert!(ws.read_page_text("a.png", 2).unwrap().is_none());
         assert!(ws.save_page_text("../a.png", 1, &json!([])).is_err());
         assert_eq!(ws.list_lectures().unwrap().len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn same_title_different_lecture_files_do_not_mix_decks() {
+        let (ws, root) = temp_ws();
+        let pdf_src = root.join("弹性及其应用.pdf");
+        let pptx_src = root.join("弹性及其应用.pptx");
+        let comp_src = root.join("弹性及其应用_compressed.pdf");
+        fs::write(&pdf_src, b"%PDF-1.4 pdf").unwrap();
+        fs::write(&pptx_src, b"PK\x03\x04 pptx").unwrap();
+        fs::write(&comp_src, b"%PDF-1.4 compressed").unwrap();
+
+        let pdf = ws.import_lecture(&pdf_src).unwrap();
+        let pptx = ws.import_lecture(&pptx_src).unwrap();
+        let comp = ws.import_lecture(&comp_src).unwrap();
+
+        assert_ne!(pdf.deck_id, pptx.deck_id);
+        assert_ne!(pdf.deck_id, comp.deck_id);
+        assert_ne!(pptx.deck_id, comp.deck_id);
+
+        let c_pdf = ws
+            .add_lecture_card(
+                LectureMark {
+                    lecture: pdf.file.clone(),
+                    page: 29,
+                    quote: "一种物品价格下降，将会使其需求量增加。".into(),
+                    blank: Some("增加".into()),
+                    nth: Some(0),
+                    region: None,
+                },
+                None,
+            )
+            .unwrap();
+        let c_pptx = ws
+            .add_lecture_card(
+                LectureMark {
+                    lecture: pptx.file.clone(),
+                    page: 3,
+                    quote: "需求弹性衡量需求量对价格变动的反应程度。".into(),
+                    blank: Some("反应程度".into()),
+                    nth: Some(0),
+                    region: None,
+                },
+                None,
+            )
+            .unwrap();
+        let c_comp = ws
+            .add_lecture_card(
+                LectureMark {
+                    lecture: comp.file.clone(),
+                    page: 1,
+                    quote: "富有弹性表示弹性大于1。".into(),
+                    blank: Some("大于1".into()),
+                    nth: Some(0),
+                    region: None,
+                },
+                None,
+            )
+            .unwrap();
+
+        assert_eq!(c_pdf.card.deck_id, pdf.deck_id);
+        assert_eq!(c_pptx.card.deck_id, pptx.deck_id);
+        assert_eq!(c_comp.card.deck_id, comp.deck_id);
+
+        let pdf_cards = ws.get_cards(Some(&pdf.deck_id), "all").unwrap();
+        let pptx_cards = ws.get_cards(Some(&pptx.deck_id), "all").unwrap();
+        let comp_cards = ws.get_cards(Some(&comp.deck_id), "all").unwrap();
+        assert_eq!(pdf_cards.len(), 1);
+        assert_eq!(pptx_cards.len(), 1);
+        assert_eq!(comp_cards.len(), 1);
+        assert_eq!(pdf_cards[0].card.id, c_pdf.card.id);
+        assert_eq!(pptx_cards[0].card.id, c_pptx.card.id);
+        assert_eq!(comp_cards[0].card.id, c_comp.card.id);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn delete_and_restore_card_preserves_id_lecture_mark_and_fsrs_state() {
+        let (ws, root) = temp_ws();
+        let src = root.join("弹性及其应用.pdf");
+        fs::write(&src, b"%PDF-1.4 undo").unwrap();
+        let lecture = ws.import_lecture(&src).unwrap();
+
+        let created = ws
+            .add_lecture_card(
+                LectureMark {
+                    lecture: lecture.file.clone(),
+                    page: 29,
+                    quote: "当物品有相近替代品时，这种物品的需求更富有弹性。".into(),
+                    blank: Some("更富有弹性".into()),
+                    nth: Some(0),
+                    region: None,
+                },
+                None,
+            )
+            .unwrap();
+        let reviewed = ws
+            .review_card(&created.card.id, crate::models::ReviewRating::Good, 3200)
+            .unwrap();
+        assert_eq!(reviewed.fsrs.reps, 1);
+        assert!(reviewed.fsrs.stability > 0.0);
+        assert!(reviewed.fsrs.last_review.is_some());
+
+        assert!(ws.delete_card(&reviewed.card.id).unwrap());
+        assert!(ws.get_card_by_id(&reviewed.card.id).unwrap().is_none());
+
+        let restored = ws.restore_card(&reviewed.card.id).unwrap();
+        assert_eq!(restored.card.id, reviewed.card.id);
+        assert_eq!(restored.card.deck_id, reviewed.card.deck_id);
+        assert_eq!(restored.card.question, reviewed.card.question);
+        assert_eq!(restored.card.answer, reviewed.card.answer);
+        assert_eq!(restored.card.source, reviewed.card.source);
+        let before_extra = &reviewed.card.meta.as_ref().unwrap().extra;
+        let after_extra = &restored.card.meta.as_ref().unwrap().extra;
+        assert_eq!(after_extra["lecture"], before_extra["lecture"]);
+        assert_eq!(after_extra["page"], before_extra["page"]);
+        assert_eq!(after_extra["quote"], before_extra["quote"]);
+        assert_eq!(after_extra["blank"], before_extra["blank"]);
+        assert_eq!(after_extra["nth"], before_extra["nth"]);
+
+        assert_eq!(restored.fsrs.due, reviewed.fsrs.due);
+        assert_eq!(restored.fsrs.reps, reviewed.fsrs.reps);
+        assert_eq!(restored.fsrs.lapses, reviewed.fsrs.lapses);
+        assert_eq!(restored.fsrs.state, reviewed.fsrs.state);
+        assert_eq!(restored.fsrs.last_review, reviewed.fsrs.last_review);
+        assert!((restored.fsrs.stability - reviewed.fsrs.stability).abs() < 1e-6);
+        assert!((restored.fsrs.difficulty - reviewed.fsrs.difficulty).abs() < 1e-6);
         fs::remove_dir_all(root).unwrap();
     }
 }
