@@ -6,7 +6,9 @@ import type { VisionLine } from './ocrText.js';
 import type {
   AnkiConnectStatus,
   AnkiImportResult,
+  CardCritique,
   CardWithState,
+  CoveredSentence,
   CurateLoopResult,
   DraftCard,
   FsrsOptimizationReport,
@@ -68,6 +70,12 @@ export const ipc = {
       hint: payload.hint ?? null,
       source: payload.source ?? null,
     }),
+
+  addCoveredSentence: (deckId: string, s: CoveredSentence) =>
+    invoke<CardWithState>('add_covered_sentence', { deckId, ...s }),
+
+  critiqueCoveredSentence: (s: CoveredSentence) =>
+    invoke<CardCritique>('critique_covered_sentence', { ...s }),
 
   updateCard: (
     cardId: string,

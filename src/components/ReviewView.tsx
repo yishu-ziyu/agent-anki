@@ -24,7 +24,7 @@ interface ReviewViewProps {
   onExit: () => void;
   onToggleCjkFont: () => void;
   onGoSettings: () => void;
-  onDataChanged: () => Promise<void>;
+  onDataChanged: () => Promise<unknown>;
   onToast: (msg: string, isErr?: boolean) => void;
 }
 

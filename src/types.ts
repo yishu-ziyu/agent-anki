@@ -1,4 +1,18 @@
 export type CardKind = 'qa' | 'cloze';
+
+/** A sentence split around the part the user covered. */
+export interface CoveredSentence {
+  before: string;
+  target: string;
+  after: string;
+}
+
+export interface CardCritique {
+  hasIssue: boolean;
+  comment: string;
+  question: string;
+  answer: string;
+}
 export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
 
 export interface OcclusionMask {

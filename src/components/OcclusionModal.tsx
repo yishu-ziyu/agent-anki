@@ -9,7 +9,7 @@ interface OcclusionModalProps {
   decks: DeckSummary[];
   defaultDeckId: string;
   onClose: () => void;
-  onCreated: () => Promise<void>;
+  onCreated: () => Promise<unknown>;
   onToast: (msg: string, isErr?: boolean) => void;
 }
 

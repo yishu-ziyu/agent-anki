@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use chrono::Utc;
 
-use crate::agent::{curate_with_agent_loop, preview_material_map, run_tutor_with_agent};
+use crate::agent::{critique_covered_sentence, CardCritique, curate_with_agent_loop, preview_material_map, run_tutor_with_agent};
 use crate::anki_import::import_from_anki_collection;
 use crate::db::{default_anki_path, StateDb};
 use crate::kimi::{extract_text_from_pdf_bytes, test_kimi_connection};
@@ -61,6 +61,23 @@ pub fn find_desktop_root(home: &Path) -> Option<PathBuf> {
 /// A trial build sits next to the installed app: it has its own cards, takes no global shortcut,
 /// and only borrows the AI settings until it is given its own.
 pub const IS_TRIAL: bool = option_env!("AGENT_ANKI_TRIAL").is_some();
+
+/// Brackets and bars mark the covered part on disk, so the user's own ones become look-alikes.
+fn covered_sentence_to_cloze(before: &str, target: &str, after: &str) -> CoreResult<String> {
+    let clean = |s: &str| {
+        s.replace('[', "〔")
+            .replace(']', "〕")
+            .replace('|', "｜")
+            .replace(['\r', '\n'], " ")
+    };
+    if target.trim().is_empty() {
+        return Err(CoreError::Validation("还没有遮住任何文字。".into()));
+    }
+    if before.trim().is_empty() && after.trim().is_empty() {
+        return Err(CoreError::Validation("整句都遮住了，留几个字当线索。".into()));
+    }
+    Ok(format!("{}[{}]{}", clean(before), clean(target), clean(after)).trim().to_string())
+}
 
 pub struct Workspace {
     pub root_dir: PathBuf,
@@ -381,6 +398,51 @@ Source: Agent Anki 使用节奏\n";
         self.sync_and_index(false)?;
         self.get_card_by_id(&ids[0])?
             .ok_or_else(|| CoreError::NotFound("写入卡片后未能读取".into()))
+    }
+
+    /// Saves a sentence with one covered part as a cloze card.
+    pub fn add_covered_sentence(
+        &self,
+        deck_id: &str,
+        before: &str,
+        target: &str,
+        after: &str,
+    ) -> CoreResult<CardWithState> {
+        let _write_guard = self.write_lock.lock().unwrap();
+        let raw = covered_sentence_to_cloze(before, target, after)?;
+        let deck = if deck_id.trim().is_empty() { "inbox" } else { deck_id.trim() };
+        let ids = append_cards_to_deck(
+            &self.decks_dir,
+            deck,
+            deck,
+            &[NewCardInput {
+                id: None,
+                kind: CardKind::Cloze,
+                question: String::new(),
+                answer: String::new(),
+                raw_cloze: Some(raw),
+                hint: None,
+                source: None,
+                depends: Vec::new(),
+                anki_cid: None,
+                meta: None,
+            }],
+        )?;
+        self.sync_and_index(false)?;
+        self.get_card_by_id(&ids[0])?
+            .ok_or_else(|| CoreError::NotFound("写入卡片后未能读取".into()))
+    }
+
+    pub async fn critique_covered_sentence(
+        &self,
+        before: &str,
+        target: &str,
+        after: &str,
+    ) -> CoreResult<CardCritique> {
+        let (_, all_cards, _) = self.load_synced(false)?;
+        let existing: Vec<DeckCard> = all_cards.into_iter().map(|c| c.card).collect();
+        let settings = self.db.lock().unwrap().get_settings()?;
+        critique_covered_sentence(before, target, after, &existing, &settings).await
     }
 
     /// Validate all cards upfront before writing any `.md` deck (used by AnkiConnect `addNotes`).
@@ -1206,8 +1268,23 @@ Source: Agent Anki 使用节奏\n";
 
 #[cfg(test)]
 mod root_tests {
-    use super::find_desktop_root;
+    use super::{find_desktop_root, CardKind, Workspace};
     use std::fs;
+
+    #[test]
+    fn covered_sentence_survives_a_round_trip_through_the_deck_file() {
+        let root = std::env::temp_dir().join(format!("agent-anki-cover-{}", uuid::Uuid::new_v4()));
+        let ws = Workspace::open(&root).unwrap();
+        let card = ws
+            .add_covered_sentence("inbox", "利率[基准]上升时，债券价格会", "下跌", "。")
+            .unwrap()
+            .card;
+        assert_eq!(card.kind, CardKind::Cloze);
+        assert_eq!(card.question, "利率〔基准〕上升时，债券价格会[……]。");
+        assert_eq!(card.answer, "利率〔基准〕上升时，债券价格会**下跌**。");
+        assert!(ws.add_covered_sentence("inbox", "", "整句", "").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn finds_decks_after_project_moved_into_ai_products() {

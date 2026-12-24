@@ -17,7 +17,7 @@ import { normalizeMediaUrl } from './MarkdownText.js';
 interface LectureViewProps {
   hasKimiKey: boolean;
   onReview: (deckId: string) => void;
-  onDataChanged: () => Promise<void>;
+  onDataChanged: () => Promise<unknown>;
   onToast: (msg: string, isErr?: boolean) => void;
 }
 

@@ -171,6 +171,34 @@ fn add_card(
 }
 
 #[tauri::command]
+fn add_covered_sentence(
+    state: State<'_, AppState>,
+    deck_id: String,
+    before: String,
+    target: String,
+    after: String,
+) -> Result<CardWithState, String> {
+    state
+        .ws
+        .add_covered_sentence(&deck_id, &before, &target, &after)
+        .map_err(err_str)
+}
+
+#[tauri::command]
+async fn critique_covered_sentence(
+    state: State<'_, AppState>,
+    before: String,
+    target: String,
+    after: String,
+) -> Result<anki_core::agent::CardCritique, String> {
+    state
+        .ws
+        .critique_covered_sentence(&before, &target, &after)
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
 fn update_card(
     state: State<'_, AppState>,
     card_id: String,
@@ -946,6 +974,8 @@ pub fn run() {
             undo_last_review,
             create_deck,
             add_card,
+            add_covered_sentence,
+            critique_covered_sentence,
             update_card,
             delete_card,
             get_deck_raw,

@@ -3040,3 +3040,201 @@ button.mini-face {
   align-self: flex-start;
   margin: 4px 0 8px;
 }
+
+/* Make a card: one sentence, one swipe. The textarea never moves; the cover is drawn on top of it. */
+.page-wrap.make {
+  max-width: 720px;
+  padding-top: 96px;
+}
+
+.make-sheet {
+  position: relative;
+}
+
+.make-line {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-family: var(--serif);
+  font-size: 28px;
+  font-weight: 400;
+  line-height: 1.7;
+  letter-spacing: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.make-input {
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: var(--fg);
+  caret-color: var(--primary);
+}
+
+.make-input:focus-visible {
+  outline: none;
+}
+
+.make-input::placeholder {
+  color: var(--muted-fg);
+  opacity: 0.6;
+}
+
+/* While swiping, the selection itself is the ink. WebKit thins fully opaque selections, hence 99%. */
+.swiping .make-input::selection {
+  background: color-mix(in srgb, var(--fg) 99%, transparent);
+  color: var(--fg);
+}
+
+.make-cover {
+  position: absolute;
+  inset: 0;
+  color: transparent;
+  pointer-events: none;
+  user-select: none;
+}
+
+.ink {
+  padding: 0.1em 0;
+  border-radius: 4px;
+  color: transparent;
+  background: linear-gradient(var(--fg), var(--fg)) right / 100% 100% no-repeat;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+  animation: inkSet 200ms cubic-bezier(0.22, 0.61, 0.36, 1);
+  transition: background-size 240ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.ink.open {
+  background-color: var(--ok-soft);
+  background-size: 0% 100%;
+}
+
+.as-question .ink.open {
+  color: var(--fg);
+}
+
+.ink.marked {
+  box-shadow: 0 5px 0 -2px var(--warn);
+}
+
+.ink.small {
+  cursor: default;
+  animation: none;
+}
+
+.make-kept-row:hover .ink.small {
+  color: inherit;
+  background-size: 0% 100%;
+}
+
+@keyframes inkSet {
+  from { box-shadow: 0 0 0 5px color-mix(in srgb, var(--fg) 22%, transparent); }
+  to { box-shadow: 0 0 0 0 transparent; }
+}
+
+.make-guide {
+  display: flex;
+  gap: 14px;
+  min-height: 26px;
+  margin-top: 14px;
+  font-size: 15px;
+  color: var(--fg-soft);
+}
+
+.make-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-soft);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.make-link:hover {
+  color: var(--fg);
+}
+
+.make-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 28px;
+}
+
+.make-remark {
+  min-height: 26px;
+  margin-top: 26px;
+  font-size: 14px;
+  color: var(--fg-soft);
+}
+
+.make-remark .make-link {
+  margin-left: 0;
+}
+
+.make-remark span .make-link {
+  margin-left: 8px;
+}
+
+.make-note {
+  max-width: 520px;
+  padding: 14px 16px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  color: var(--fg);
+}
+
+.make-note p {
+  margin: 0 0 8px;
+}
+
+.make-note .btn-row {
+  margin-top: 12px;
+}
+
+.make-kept {
+  margin-top: 72px;
+}
+
+.make-kept h2 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--fg-soft);
+}
+
+.make-kept-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 20px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 16px;
+}
+
+.make-kept-row p {
+  margin: 0;
+}
+
+.make-kept-row .make-link {
+  flex-shrink: 0;
+  font-size: 13.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ink {
+    animation: none;
+    transition: none;
+  }
+}

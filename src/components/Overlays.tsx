@@ -94,7 +94,7 @@ export function QuickCaptureSheet({
   open: boolean;
   decks: DeckSummary[];
   onClose: () => void;
-  onCreated: () => Promise<void>;
+  onCreated: () => Promise<unknown>;
   onToast: (msg: string, isErr?: boolean) => void;
 }) {
   const [deckId, setDeckId] = useState(decks[0]?.deckId || 'inbox');
