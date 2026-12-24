@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { plainlyRight, WEIGHTS, type Step } from '../drill.js';
 import { ipc } from '../ipc.js';
 import { CJK, type Box, type Span } from '../lectureText.js';
@@ -20,7 +20,9 @@ interface DrillProps {
   steps: Step[];
   onCover: (cover: DrillCover) => void;
   onWeight: (weight: number) => void;
-  onDone: (missed: Step[]) => void;
+  /** Called once for each step, as soon as it is judged. */
+  onAnswer: (step: Step, right: boolean) => void;
+  onDone: () => void;
 }
 
 /** After this much quiet the spoken answer is taken as finished. */
@@ -33,7 +35,7 @@ const late = (ms: number) => new Promise<never>((_, no) => window.setTimeout(() 
 type Answer = { said: string } & ({ state: 'checking' } | { state: 'unsure' } | ({ state: 'judged' } & DrillVerdict));
 
 /** The right-hand column while a page is practised: one thing to answer at a time. */
-export function Drill({ weight, steps, onCover, onWeight, onDone }: DrillProps) {
+export function Drill({ weight, steps, onCover, onWeight, onAnswer, onDone }: DrillProps) {
   const [at, setAt] = useState(0);
   const [marks, setMarks] = useState<boolean[]>([]);
   const [said, setSaid] = useState('');
@@ -54,7 +56,14 @@ export function Drill({ weight, steps, onCover, onWeight, onDone }: DrillProps) 
     };
   }, []);
 
+  const tell = useRef(onAnswer);
+  tell.current = onAnswer;
   useEffect(() => {
+    if (right !== null) tell.current(step, right);
+  }, [step, right]);
+
+  // Before the page is painted, or the answers would show for a moment.
+  useLayoutEffect(() => {
     const stateOf = (i: number): StepState => {
       const mark = i === at && right !== null ? right : marks[i];
       return mark === undefined ? (i === at ? 'now' : 'hidden') : mark ? 'right' : 'wrong';
@@ -97,13 +106,13 @@ export function Drill({ weight, steps, onCover, onWeight, onDone }: DrillProps) 
   const next = useCallback(() => {
     if (right === null) return;
     const all = [...marks, right];
-    if (all.length === steps.length) return onDone(steps.filter((_, i) => !all[i]));
+    if (all.length === steps.length) return onDone();
     setMarks(all);
     setAt(all.length);
     setAnswer(null);
     setSaid('');
     ear.current?.forget();
-  }, [marks, right, steps, onDone]);
+  }, [marks, right, steps.length, onDone]);
 
   const quick = right === true && !step.ask;
   useEffect(() => {

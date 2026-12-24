@@ -40,8 +40,6 @@ interface LecturePageProps {
   marks: PageMark[];
   /** While the page is practised: what to hide. Nothing can be tapped then. */
   cover?: DrillCover;
-  /** Lines missed in the last round that have no card yet. */
-  missed?: string[];
   /** The mark whose two ends can be dragged. */
   activeKey: string | null;
   onTap: (picked: Picked) => void;
@@ -81,7 +79,6 @@ export const LecturePage = memo(function LecturePage({
   ratio,
   marks,
   cover,
-  missed,
   activeKey,
   onTap,
   onBlank,
@@ -325,12 +322,6 @@ export const LecturePage = memo(function LecturePage({
           ))}
         </ol>
       )}
-      {text &&
-        !cover &&
-        missed?.flatMap((quote) => {
-          const span = findQuote(text.glyphs, quote);
-          return span ? boxesOf(span).map((b, i) => <i key={`${quote}-${i}`} className="mark missed" style={place(b)} />) : [];
-        })}
       {hover && boxesOf(hover).map((b, i) => <i key={i} className="mark hover" style={place(b)} />)}
       {placed
         .filter((m) => !(drag?.kind === 'end' && drag.key === m.key))

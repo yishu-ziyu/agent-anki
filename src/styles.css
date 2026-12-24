@@ -2199,10 +2199,6 @@ button.mini-face {
   visibility: hidden;
 }
 
-.mark.missed {
-  background: rgb(237 161 0 / 0.24);
-}
-
 .drill {
   min-height: 0;
   overflow-y: auto;

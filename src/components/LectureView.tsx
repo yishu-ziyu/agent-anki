@@ -34,8 +34,6 @@ interface Item extends PageMark {
 const LAST = 'aa:lecture';
 const pageKey = (file: string) => `aa:lecture-page:${file}`;
 const PAGE_MAX = 860;
-/** A page forgotten whole must not turn into a pile: this many cards at a time. */
-const CARDS_AT_ONCE = 5;
 
 interface Practice {
   page: number;
@@ -47,14 +45,17 @@ interface Practice {
   steps: Step[];
 }
 
-/** What came of the last round. */
-interface Round {
-  practice: Practice;
+interface Tally {
+  asked: number;
   right: number;
   /** Missed ones that had a card already. */
   had: number;
   made: number;
-  left: Step[];
+}
+
+/** What came of the last round. */
+interface Round extends Tally {
+  practice: Practice;
 }
 
 const weightKey = (file: string, page: number) => `aa:drill:${file}:${page}`;
@@ -92,6 +93,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
   /** The page that was asked for and cannot be practised. */
   const [unfit, setUnfit] = useState<{ page: number; kind: string } | null>(null);
   const [round, setRound] = useState<Round | null>(null);
+  const tally = useRef<Tally>({ asked: 0, right: 0, had: 0, made: 0 });
   const scroller = useRef<HTMLDivElement | null>(null);
   const itemsNow = useRef<Item[]>([]);
   itemsNow.current = items;
@@ -325,6 +327,9 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     localStorage.setItem(weightKey(file!, on.page), String(weight));
     setActive(null);
     setRound(null);
+    // What was covered on the page practised before does not fit this one.
+    setCovered(NO_COVER);
+    tally.current = { asked: 0, right: 0, had: 0, made: 0 };
     setPractice({ ...on, weight, steps: stepsFor(on.plan, on, weight) });
     goTo(on.page, 'instant');
   };
@@ -354,37 +359,36 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     }
   };
 
-  /** Turn the next few missed ones into cards, first of the page on top. */
-  const makeCards = async (from: Round) => {
-    const now = from.left.slice(0, CARDS_AT_ONCE);
-    setRound({ ...from, made: from.made + now.length, left: from.left.slice(now.length) });
-    const { page: n, text } = from.practice;
-    for (const step of now.reverse()) {
-      const { draft, ...mark } = cardOf(step, text);
-      const item = add({ page: n, ...mark, context: '' }, 'asking');
-      try {
-        await settle(item.key, await ipc.addLectureCard(markOf(item), draft));
-      } catch (err) {
-        void drop(item);
-        onToast(String(err), true);
-      }
-    }
+  /** A missed one becomes a card at once, so that leaving halfway loses nothing. */
+  const answered = async (step: Step, right: boolean) => {
+    const { page: n, text } = practice!;
+    const count = tally.current;
+    count.asked += 1;
+    if (right) return void (count.right += 1);
+    const { draft, ...mark } = cardOf(step, text);
+    const had = itemsNow.current.some(
+      (i) => i.page === n && i.quote === mark.quote && i.blank === mark.blank && (!draft || i.card?.question === draft.question)
+    );
+    if (had) return void (count.had += 1);
+    const item = add({ page: n, ...mark, context: '' }, 'asking');
     setActive(null);
+    count.made += 1;
+    try {
+      await settle(item.key, await ipc.addLectureCard(markOf(item), draft));
+    } catch (err) {
+      count.made -= 1;
+      void drop(item);
+      onToast(String(err), true);
+    }
   };
 
-  const finish = (missed: Step[]) => {
+  const finish = () => {
     const done = practice!;
-    const right = done.steps.length - missed.length;
-    const passed = right / done.steps.length >= PASS;
-    if (passed) localStorage.setItem(weightKey(file!, done.page), String(Math.min(done.weight + 1, WEIGHTS.length - 1)));
+    const { asked, right } = tally.current;
+    if (asked === done.steps.length && right / asked >= PASS)
+      localStorage.setItem(weightKey(file!, done.page), String(Math.min(done.weight + 1, WEIGHTS.length - 1)));
     setPractice(null);
-    const left = missed.filter((s) => {
-      const card = cardOf(s, done.text);
-      return !itemsNow.current.some(
-        (i) => i.page === done.page && i.quote === card.quote && i.blank === card.blank && (!card.draft || i.card?.question === card.draft.question)
-      );
-    });
-    void makeCards({ practice: done, right, had: missed.length - left.length, made: 0, left });
+    if (asked) setRound({ practice: done, ...tally.current });
   };
 
   const handlers = useRef({ tap, blankOut, adjust, picture });
@@ -403,7 +407,6 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
     return map;
   }, [items]);
 
-  const missedTexts = useMemo(() => round?.left.map((l) => l.lines[0].text), [round]);
   const due = items.filter((i) => i.card?.isDue).length;
   const pick = () => void bringIn(ipc.pickLecture);
 
@@ -436,7 +439,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
             className="recite-btn"
             title="盖住这一页的一部分，一处一处考你"
             disabled={planning}
-            onClick={() => (practice ? setPractice(null) : void startPractice())}
+            onClick={() => (practice ? finish() : void startPractice())}
           >
             {practice ? '不练了' : planning ? '正在挑考什么…' : '考我这页'}
           </button>
@@ -476,7 +479,6 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
               ratio={ratio}
               marks={practice?.page === i + 1 ? NONE : (byPage.get(i + 1) ?? NONE)}
               cover={practice?.page === i + 1 ? covered : undefined}
-              missed={round?.practice.page === i + 1 ? missedTexts : undefined}
               activeKey={active}
               onTap={onTap}
               onBlank={onBlank}
@@ -495,6 +497,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
             steps={practice.steps}
             onCover={setCovered}
             onWeight={(w) => begin(practice, w)}
+            onAnswer={(step, right) => void answered(step, right)}
             onDone={finish}
           />
         ) : (
@@ -508,7 +511,7 @@ export function LectureView({ hasKimiKey, onReview, onDataChanged, onToast }: Le
             {(UNFIT[unfit.kind] ?? UNFIT.讲解)[1]}
           </p>
         )}
-        {round && <RoundEnd round={round} onAgain={(w) => begin(round.practice, w)} onMore={() => void makeCards(round)} />}
+        {round && <RoundEnd round={round} onAgain={(w) => begin(round.practice, w)} />}
         {due > 0 && (
           <button type="button" className={round ? 'recite-btn tray-due' : 'squish-btn tray-start'} onClick={() => onReview(lecture!.title)}>
             复习这 {due} 张
@@ -542,34 +545,33 @@ const NONE: Item[] = [];
 
 const NO_COVER: DrillCover = { spans: [], pictures: [], questions: [] };
 
-function RoundEnd({ round, onAgain, onMore }: { round: Round; onAgain: (weight: number) => void; onMore: () => void }) {
-  const { practice, right, had, made, left } = round;
+function RoundEnd({ round, onAgain }: { round: Round; onAgain: (weight: number) => void }) {
+  const { practice, asked, right, had, made } = round;
   const { weight, steps } = practice;
-  const missed = steps.length - right;
-  const passed = right / steps.length >= PASS;
+  const unit = weight === 2 ? '问' : '处';
+  const unasked = steps.length - asked;
+  const passed = !unasked && right / asked >= PASS;
   const last = weight === WEIGHTS.length - 1;
   const next = passed && !last ? weight + 1 : weight;
   return (
     <div className="recited">
       <WeightPicker weight={next} onWeight={onAgain} />
       <p>
-        {WEIGHTS[weight].name} {steps.length} {weight === 2 ? '问' : '处'}，答对 {right}{' '}
-        {weight === 2 ? '问' : '处'}。
-        {passed ? (last ? '这一页你能自己讲明白了。' : `下次从「${WEIGHTS[next].name}」开始。`) : '不到四分之三，这一档再来一遍。'}
+        {WEIGHTS[weight].name} {asked} {unit}，答对 {right} {unit}。
+        {unasked
+          ? `还有 ${unasked} ${unit}没考。`
+          : passed
+            ? last ? '这一页你能自己讲明白了。' : `下次从「${WEIGHTS[next].name}」开始。`
+            : '不到四分之三，这一档再来一遍。'}
       </p>
       <button type="button" className="squish-btn tray-start" onClick={() => onAgain(next)}>
         {passed && !last ? `接着练：${WEIGHTS[next].name}` : '再来一遍'}
       </button>
-      {missed > 0 && (
+      {asked > right && (
         <p>
-          {made > 0 && `没答对的${left.length ? '先' : ''}做成了 ${made} 张卡。`}
-          {had > 0 && `${had} 处本来就有卡。`}
+          {made > 0 && `没答对的做成了 ${made} 张卡。`}
+          {had > 0 && `${had} ${unit}本来就有卡。`}
         </p>
-      )}
-      {left.length > 0 && (
-        <button type="button" className="recite-btn" onClick={onMore}>
-          再做 {Math.min(CARDS_AT_ONCE, left.length)} 张
-        </button>
       )}
     </div>
   );
