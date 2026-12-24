@@ -1,0 +1,325 @@
+import { memo, useEffect, useRef, useState, type PointerEvent } from 'react';
+import {
+  findQuote,
+  glyphAt,
+  pictureBox,
+  spanAt,
+  spanBoxes,
+  spanText,
+  type Box,
+  type PageText,
+  type Span,
+} from '../lectureText.js';
+import type { DocPage, LectureDoc } from '../lectureDoc.js';
+import type { Region } from '../types.js';
+
+export interface PageMark {
+  key: string;
+  quote: string;
+  blank?: string;
+  region?: Region;
+}
+
+export interface Picked {
+  page: number;
+  quote: string;
+  blank?: string;
+  context: string;
+}
+
+interface LecturePageProps {
+  doc: LectureDoc;
+  number: number;
+  width: number;
+  ratio: number;
+  marks: PageMark[];
+  /** The mark whose two ends can be dragged. */
+  activeKey: string | null;
+  onTap: (picked: Picked) => void;
+  onBlank: (picked: Picked) => void;
+  onAdjust: (key: string, picked: Picked) => void;
+  onPicture: (page: number, region: Region, image: Blob, text: PageText | null) => void;
+  onVisible: (page: number) => void;
+}
+
+type Drag =
+  | { kind: 'text'; anchor: number; head: number; moved: boolean }
+  | { kind: 'area'; x: number; y: number; to: [number, number] }
+  | { kind: 'end'; key: string; span: Span; side: 'from' | 'to' };
+
+const PICTURE_SCALE = 2.5;
+const LETTER = /[\p{L}\p{N}]/u;
+
+const areaOf = (d: { x: number; y: number; to: [number, number] }): Region => [
+  Math.min(d.x, d.to[0]),
+  Math.min(d.y, d.to[1]),
+  Math.abs(d.to[0] - d.x),
+  Math.abs(d.to[1] - d.y),
+];
+
+function trimSpan(text: PageText, { from, to }: Span): Span {
+  while (from < to && !LETTER.test(text.glyphs[from].c)) from++;
+  while (to > from && !LETTER.test(text.glyphs[to - 1].c)) to--;
+  return { from, to };
+}
+
+export const LecturePage = memo(function LecturePage({
+  doc,
+  number,
+  width,
+  ratio,
+  marks,
+  activeKey,
+  onTap,
+  onBlank,
+  onAdjust,
+  onPicture,
+  onVisible,
+}: LecturePageProps) {
+  const box = useRef<HTMLDivElement | null>(null);
+  const canvas = useRef<HTMLCanvasElement | null>(null);
+  const [near, setNear] = useState(false);
+  const [page, setPage] = useState<DocPage | null>(null);
+  const [text, setText] = useState<PageText | null>(null);
+  const [hover, setHover] = useState<Span | null>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+
+  const scale = page ? width / page.width : 1;
+  const height = page ? page.height * scale : width * ratio;
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const root = el.closest('.lecture-scroll');
+    const loading = new IntersectionObserver(([e]) => setNear(e.isIntersecting), { root, rootMargin: '900px 0px' });
+    const reading = new IntersectionObserver(([e]) => e.isIntersecting && onVisible(number), {
+      root,
+      rootMargin: '-15% 0px -84% 0px',
+    });
+    loading.observe(el);
+    reading.observe(el);
+    return () => {
+      loading.disconnect();
+      reading.disconnect();
+    };
+  }, [number, onVisible]);
+
+  useEffect(() => {
+    if (!near || page) return;
+    let live = true;
+    void doc.page(number).then((p) => live && setPage(p));
+    return () => {
+      live = false;
+    };
+  }, [near, page, doc, number]);
+
+  useEffect(() => {
+    if (!page) return;
+    let live = true;
+    void page.text().then((found) => live && setText(found));
+    return () => {
+      live = false;
+    };
+  }, [page]);
+
+  useEffect(() => {
+    const el = canvas.current;
+    if (!near || !page || !el) return;
+    const task = page.draw(el, scale * (window.devicePixelRatio || 1));
+    task.done.catch(() => {});
+    return () => {
+      task.cancel();
+      el.width = 0;
+      el.height = 0;
+    };
+  }, [near, page, scale]);
+
+  const pointOf = (e: PointerEvent): [number, number] => {
+    const r = box.current!.getBoundingClientRect();
+    return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale];
+  };
+  const picked = (span: Span, blank?: string): Picked => ({
+    page: number,
+    quote: spanText(text!.glyphs, span),
+    blank,
+    context: text!.spans.map((s) => spanText(text!.glyphs, s)).join('\n'),
+  });
+
+  const placed = text
+    ? marks.flatMap((m) => {
+        const quote = m.region ? null : findQuote(text.glyphs, m.quote);
+        const blank = quote && m.blank ? findQuote(text.glyphs, m.blank, quote) : null;
+        return quote ? [{ ...m, span: blank ?? quote, sentence: quote }] : [];
+      })
+    : [];
+
+  const down = (e: PointerEvent) => {
+    if (e.button !== 0 || !page) return;
+    const [x, y] = pointOf(e);
+    const glyph = text ? glyphAt(text.glyphs, x, y) : null;
+    if (glyph === null && e.pointerType !== 'mouse') return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setHover(null);
+    setDrag(
+      glyph === null
+        ? { kind: 'area', x, y, to: [x, y] }
+        : { kind: 'text', anchor: glyph, head: glyph, moved: false }
+    );
+  };
+
+  const move = (e: PointerEvent) => {
+    const [x, y] = pointOf(e);
+    if (!drag) {
+      const glyph = text ? glyphAt(text.glyphs, x, y) : null;
+      setHover(glyph === null ? null : spanAt(text!, glyph));
+      return;
+    }
+    if (drag.kind === 'area') return setDrag({ ...drag, to: [x, y] });
+    const glyph = glyphAt(text!.glyphs, x, y, 4);
+    if (glyph === null) return;
+    if (drag.kind === 'text') {
+      if (glyph !== drag.head) setDrag({ ...drag, head: glyph, moved: true });
+      return;
+    }
+    const span = { ...drag.span };
+    if (drag.side === 'from') span.from = Math.min(glyph, span.to - 1);
+    else span.to = Math.max(glyph + 1, span.from + 1);
+    setDrag({ ...drag, span });
+  };
+
+  const up = () => {
+    if (!drag) return;
+    setDrag(null);
+    if (drag.kind === 'area') {
+      const region = areaOf(drag);
+      if (region[2] > 24 && region[3] > 16) void cut(region);
+      return;
+    }
+    if (drag.kind === 'end') {
+      const mark = placed.find((m) => m.key === drag.key);
+      if (!mark || (mark.span.from === drag.span.from && mark.span.to === drag.span.to)) return;
+      const inside = drag.span.from >= mark.sentence.from && drag.span.to <= mark.sentence.to;
+      if (mark.blank && inside) onAdjust(mark.key, { ...picked(mark.sentence), blank: spanText(text!.glyphs, drag.span) });
+      else onAdjust(mark.key, picked(drag.span));
+      return;
+    }
+    if (!drag.moved) {
+      const span = spanAt(text!, drag.anchor);
+      if (!span) return;
+      const b = pictureBox(text!, span);
+      if (b) void cut([b.x, b.y, b.w, b.h]);
+      else onTap(picked(span));
+      return;
+    }
+    const chosen = trimSpan(text!, {
+      from: Math.min(drag.anchor, drag.head),
+      to: Math.max(drag.anchor, drag.head) + 1,
+    });
+    if (chosen.to <= chosen.from) return;
+    const span = spanAt(text!, chosen.from);
+    const word = spanText(text!.glyphs, chosen);
+    if (span && chosen.to <= span.to) {
+      const whole = trimSpan(text!, span);
+      if (whole.from === chosen.from && whole.to === chosen.to) onTap(picked(span));
+      else onBlank(picked(span, word));
+    } else onTap(picked(chosen));
+  };
+
+  const cut = async (region: Region) => {
+    if (!page) return;
+    const out = document.createElement('canvas');
+    await page.draw(out, PICTURE_SCALE, region).done;
+    out.toBlob((image) => image && onPicture(number, region, image, text), 'image/png');
+  };
+
+  const place = (b: Box) => ({
+    left: b.x * scale,
+    top: b.y * scale,
+    width: b.w * scale,
+    height: b.h * scale,
+  });
+  const boxesOf = (span: Span) => (text ? spanBoxes(text.glyphs, span) : []);
+
+  const live: Span | null =
+    drag?.kind === 'text' && drag.moved
+      ? { from: Math.min(drag.anchor, drag.head), to: Math.max(drag.anchor, drag.head) + 1 }
+      : drag?.kind === 'end'
+        ? drag.span
+        : null;
+  const active = drag ? undefined : placed.find((m) => m.key === activeKey);
+  const ends = active ? boxesOf(active.span) : [];
+
+  return (
+    <div
+      ref={box}
+      className={`lecture-page${hover ? ' over-text' : ''}`}
+      style={{ width, height }}
+      data-page={number}
+      onPointerDown={down}
+      onPointerMove={move}
+      onPointerUp={up}
+      onPointerCancel={() => setDrag(null)}
+      onPointerLeave={() => !drag && setHover(null)}
+    >
+      <canvas ref={canvas} />
+      {hover && boxesOf(hover).map((b, i) => <i key={i} className="mark hover" style={place(b)} />)}
+      {placed
+        .filter((m) => !(drag?.kind === 'end' && drag.key === m.key))
+        .flatMap((m) =>
+          boxesOf(m.span).map((b, i) => (
+            <i key={`${m.key}-${i}`} className={`mark${m.blank ? ' blank' : ''}`} style={place(b)} />
+          ))
+        )}
+      {marks.map(
+        (m) =>
+          m.region && (
+            <i
+              key={m.key}
+              className="mark area"
+              style={place({ x: m.region[0], y: m.region[1], w: m.region[2], h: m.region[3] })}
+            />
+          )
+      )}
+      {live && boxesOf(live).map((b, i) => <i key={i} className="mark" style={place(b)} />)}
+      {drag?.kind === 'area' && (
+        <i
+          className="mark area"
+          style={place({ x: areaOf(drag)[0], y: areaOf(drag)[1], w: areaOf(drag)[2], h: areaOf(drag)[3] })}
+        />
+      )}
+      {active &&
+        ends.length > 0 &&
+        (['from', 'to'] as const).map((side) => {
+          const b = side === 'from' ? ends[0] : ends[ends.length - 1];
+          return (
+            <span
+              key={side}
+              className={`mark-end ${side}`}
+              style={{ left: (side === 'from' ? b.x : b.x + b.w) * scale, top: b.y * scale, height: b.h * scale }}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                box.current!.setPointerCapture(e.pointerId);
+                setDrag({ kind: 'end', key: active.key, span: active.span, side });
+              }}
+            />
+          );
+        })}
+      {text?.spans.map((s) => (
+        <button
+          key={s.from}
+          type="button"
+          className="lecture-key"
+          style={place(spanBoxes(text.glyphs, s)[0])}
+          aria-label={spanText(text.glyphs, s)}
+          onFocus={() => setHover(s)}
+          onBlur={() => setHover(null)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            onTap(picked(s));
+          }}
+        />
+      ))}
+    </div>
+  );
+});

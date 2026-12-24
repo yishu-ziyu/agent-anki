@@ -1697,6 +1697,306 @@ html[data-cjk-font="wenkai"] .study-question {
   font-size: 13.5px;
 }
 
+/* Lecture: the page on the left, the cards made from it on the right */
+.lecture {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 288px;
+  grid-template-rows: 44px minmax(0, 1fr);
+}
+
+.lecture-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 0 20px;
+}
+
+.lecture-name {
+  min-width: 0;
+  max-width: 420px;
+  margin-right: auto;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg);
+  font: 550 14px/1.4 var(--sans);
+  text-overflow: ellipsis;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .lecture-name:hover {
+    background: var(--accent);
+  }
+}
+
+.lecture-count {
+  font: 500 13px/1 var(--num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted-fg);
+}
+
+.lecture-count input {
+  width: 4ch;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: right;
+}
+
+.lecture-count input:focus {
+  background: var(--well);
+  outline: none;
+}
+
+.lecture-scroll {
+  grid-row: 2;
+  overflow-y: auto;
+  padding: 0 20px 24px;
+}
+
+.lecture-wait {
+  margin: 30vh 0 0;
+  text-align: center;
+}
+
+.lecture-empty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+}
+
+.lecture-empty .drop-box {
+  width: min(420px, 80vw);
+  padding: 56px 24px;
+  font-size: 15px;
+}
+
+.lecture-page {
+  position: relative;
+  margin: 0 auto 14px;
+  background: #fff;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--border-strong);
+  overflow: hidden;
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.lecture-page.over-text {
+  cursor: pointer;
+}
+
+.lecture-page canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* The page stays white in dark mode, so marks use fixed light-mode greens. */
+.mark {
+  position: absolute;
+  border-radius: 3px;
+  background: rgb(27 175 122 / 0.2);
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+.mark.hover {
+  background: rgb(0 0 0 / 0.07);
+}
+
+.mark.blank {
+  background: rgb(27 175 122 / 0.32);
+  box-shadow: inset 0 -2px 0 rgb(15 120 82);
+}
+
+.mark.area {
+  box-shadow: inset 0 0 0 1.5px rgb(15 120 82 / 0.6);
+  background: rgb(27 175 122 / 0.08);
+}
+
+.mark-end {
+  position: absolute;
+  width: 16px;
+  margin-left: -8px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.mark-end::before {
+  content: '';
+  position: absolute;
+  inset: 0 7px;
+  background: rgb(15 120 82);
+}
+
+.mark-end::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgb(15 120 82);
+}
+
+.mark-end.from::after {
+  top: -6px;
+}
+
+.mark-end.to::after {
+  bottom: -6px;
+}
+
+.lecture-key {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: none;
+  pointer-events: none;
+}
+
+.tray {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px 0;
+  border-left: 1px solid var(--border);
+}
+
+.tray-empty {
+  margin: 32vh auto 0;
+  font-size: 14px;
+  line-height: 1.9;
+  color: var(--fg-soft);
+}
+
+.tray-start {
+  height: 40px;
+  flex-shrink: 0;
+  margin-bottom: 14px;
+  font-size: 14.5px;
+}
+
+.tray-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 2px 20px;
+  overflow-y: auto;
+}
+
+.mini {
+  position: relative;
+  flex-shrink: 0;
+  animation: cardIn 260ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.mini-face {
+  display: block;
+  width: 100%;
+  min-height: 84px;
+  padding: 13px 34px 13px 15px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--surface-shadow);
+  color: var(--fg);
+  font: 500 15px/1.6 var(--sans);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+button.mini-face {
+  cursor: pointer;
+}
+
+.mini-face small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted-fg);
+}
+
+.mini-face.back {
+  background: var(--ok-soft);
+  font-weight: 400;
+}
+
+.mini-x {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.mini-words button {
+  padding: 1px 2px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--well);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mini-words button + button {
+  margin-left: 2px;
+}
+
+@media (hover: hover) {
+  .mini-words button:hover {
+    background: var(--ok-outline);
+  }
+}
+
+.mini-picture {
+  position: relative;
+  display: block;
+  margin-right: -19px;
+}
+
+.mini-picture img {
+  display: block;
+  width: 100%;
+  border-radius: 6px;
+}
+
+.mini-picture i {
+  position: absolute;
+  border-radius: 3px;
+  background: var(--primary);
+}
+
+.mini-picture.cover {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+@keyframes cardIn {
+  from { opacity: 0; transform: translateX(-40px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
 /* Command Palette & Quick Capture Sheets */
 .sheet-backdrop {
   position: fixed;
@@ -1794,6 +2094,20 @@ html[data-cjk-font="wenkai"] .study-question {
 }
 
 @media (max-width: 780px) {
+  .lecture {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 44px minmax(0, 1fr) 220px;
+  }
+  .lecture-scroll { padding: 0 8px 12px; }
+  .tray {
+    grid-column: 1;
+    grid-row: 3;
+    padding: 10px 12px 0;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  .tray-empty { margin: 24px auto 0; }
+
   .app-frame {
     flex-direction: column;
   }

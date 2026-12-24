@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import {
   AlertCircle,
   BarChart3,
+  BookOpen,
   Cards,
   Download,
   Inbox,
@@ -18,6 +19,7 @@ import { HomeView } from './components/HomeView.js';
 import { ReviewView } from './components/ReviewView.js';
 import { DeckView } from './components/DeckView.js';
 import { IngestView } from './components/IngestView.js';
+import { LectureView } from './components/LectureView.js';
 import { StatsView } from './components/StatsView.js';
 import {
   SettingsView,
@@ -31,7 +33,8 @@ import { QuickCaptureSheet, SearchSpotlight } from './components/Overlays.js';
 type RouteState =
   | { kind: 'home' }
   | { kind: 'stats' }
-  | { kind: 'review'; cards: CardWithState[]; deckId?: string; mode: 'due' | 'leeches' }
+  | { kind: 'review'; cards: CardWithState[]; deckId?: string; mode: 'due' | 'leeches'; back?: RouteState }
+  | { kind: 'lecture' }
   | { kind: 'deck'; deckId: string; deckName: string }
   | { kind: 'ingest' }
   | { kind: 'settings' };
@@ -155,7 +158,8 @@ export default function App() {
   const startReview = async (
     deckId?: string,
     mode: 'due' | 'leeches' = 'due',
-    size: SessionSize = mode === 'due' ? sessionSize : null
+    size: SessionSize = mode === 'due' ? sessionSize : null,
+    back?: RouteState
   ) => {
     try {
       const found = await ipc.getCards(deckId, mode);
@@ -165,7 +169,7 @@ export default function App() {
         return;
       }
       setReviewRailOpen(false);
-      setRoute({ kind: 'review', cards, deckId, mode });
+      setRoute({ kind: 'review', cards, deckId, mode, back });
     } catch (err) {
       showToast(String(err), true);
     }
@@ -271,6 +275,16 @@ export default function App() {
 
             <button
               type="button"
+              className={`rail-row${route.kind === 'lecture' ? ' active' : ''}`}
+              title="讲义"
+              onClick={() => setRoute({ kind: 'lecture' })}
+            >
+              <BookOpen size={16} />
+              <span className="rail-row-label hide-collapsed">讲义</span>
+            </button>
+
+            <button
+              type="button"
               className={`rail-row${route.kind === 'stats' ? ' active' : ''}`}
               title="数据统计"
               onClick={() => setRoute({ kind: 'stats' })}
@@ -334,7 +348,7 @@ export default function App() {
       </aside>
 
       <main className="surface-pane">
-        {route.kind !== 'review' && (
+        {route.kind !== 'review' && route.kind !== 'lecture' && (
           <div className="surface-bar clean" data-tauri-drag-region>
             <span className="crumbs">
               {route.kind === 'stats' && '学习数据统计'}
@@ -359,13 +373,20 @@ export default function App() {
                   : overview.totalDue
             }
             sessionSize={sessionSize}
-            onContinue={() => void startReview(route.deckId, route.mode)}
+            onContinue={() => void startReview(route.deckId, route.mode, undefined, route.back)}
             onExit={() => {
               void refresh();
-              setRoute({ kind: 'home' });
+              setRoute(route.back ?? { kind: 'home' });
             }}
             onToggleCjkFont={toggleCjkFont}
             onGoSettings={() => setRoute({ kind: 'settings' })}
+            onDataChanged={refresh}
+            onToast={showToast}
+          />
+        ) : route.kind === 'lecture' ? (
+          <LectureView
+            hasKimiKey={overview.hasKimiKey}
+            onReview={(deckId) => void startReview(deckId, 'due', null, route)}
             onDataChanged={refresh}
             onToast={showToast}
           />

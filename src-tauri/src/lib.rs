@@ -10,6 +10,7 @@ mod ankiconnect;
 
 use anki_core::{
     find_desktop_root,
+    lecture::{Lecture, LectureMark, QuestionDraft},
     media::{mime_from_ext, resolve_safe_media_path},
     AnkiImportResult, CardWithState, CurateLoopResult, DraftCard, FsrsOptimizationReport,
     KimiTestResult, OcclusionMask, PluginSummary, PublicSettings, RawDeckPayload, ReviewRating,
@@ -285,6 +286,64 @@ async fn ingest_pdf_path(
 }
 
 #[tauri::command]
+fn import_lecture(state: State<'_, AppState>, path: String) -> Result<Lecture, String> {
+    state.ws.import_lecture(Path::new(&path)).map_err(err_str)
+}
+
+#[tauri::command]
+fn list_lectures(state: State<'_, AppState>) -> Result<Vec<Lecture>, String> {
+    state.ws.list_lectures().map_err(err_str)
+}
+
+#[tauri::command]
+fn read_lecture(
+    state: State<'_, AppState>,
+    file: String,
+) -> Result<tauri::ipc::Response, String> {
+    state
+        .ws
+        .read_lecture(&file)
+        .map(tauri::ipc::Response::new)
+        .map_err(err_str)
+}
+
+#[tauri::command]
+async fn draft_lecture_question(
+    state: State<'_, AppState>,
+    quote: String,
+    context: String,
+) -> Result<QuestionDraft, String> {
+    state
+        .ws
+        .draft_lecture_question(&quote, &context)
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
+fn add_lecture_card(
+    state: State<'_, AppState>,
+    mark: LectureMark,
+    draft: Option<QuestionDraft>,
+) -> Result<CardWithState, String> {
+    state.ws.add_lecture_card(mark, draft).map_err(err_str)
+}
+
+#[tauri::command]
+fn add_lecture_picture(
+    state: State<'_, AppState>,
+    mark: LectureMark,
+    image_file: String,
+    image_size: [u32; 2],
+    masks: Vec<OcclusionMask>,
+) -> Result<Vec<CardWithState>, String> {
+    state
+        .ws
+        .add_lecture_picture(mark, &image_file, image_size, masks)
+        .map_err(err_str)
+}
+
+#[tauri::command]
 fn split_card(
     state: State<'_, AppState>,
     card_id: String,
@@ -356,6 +415,7 @@ fn add_occlusion_cards(
             &prompt_prefix,
             source.as_deref(),
             masks,
+            Default::default(),
         )
         .map_err(err_str)
 }
@@ -831,6 +891,12 @@ pub fn run() {
             preview_material_map,
             ingest_text,
             ingest_pdf_path,
+            import_lecture,
+            list_lectures,
+            read_lecture,
+            draft_lecture_question,
+            add_lecture_card,
+            add_lecture_picture,
             accept_draft,
             discard_draft,
             tutor_card,

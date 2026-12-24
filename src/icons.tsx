@@ -6,6 +6,7 @@ export {
   ArrowLeft,
   ArrowUp as Send,
   ArrowsClockwise as RefreshCw,
+  BookOpenText as BookOpen,
   Cards,
   ChartBar as BarChart3,
   ChatCircle as MessageSquare,

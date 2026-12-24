@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { LECTURE_TYPES } from './lectureDoc.js';
 import type {
   AnkiConnectStatus,
   AnkiImportResult,
@@ -8,10 +9,13 @@ import type {
   DraftCard,
   FsrsOptimizationReport,
   KimiTestResult,
+  Lecture,
+  LectureMark,
   MaterialMapResult,
   OcclusionMask,
   PluginSummary,
   PublicSettings,
+  QuestionDraft,
   RawDeckPayload,
   ReviewRating,
   SaveRawResult,
@@ -134,6 +138,33 @@ export const ipc = {
       maxCards,
     });
   },
+
+  pickLecture: async () => {
+    const selected = await openDialog({
+      multiple: false,
+      filters: [{ name: '讲义', extensions: LECTURE_TYPES }],
+    });
+    return typeof selected === 'string' ? ipc.importLecture(selected) : null;
+  },
+
+  importLecture: (path: string) => invoke<Lecture>('import_lecture', { path }),
+
+  listLectures: () => invoke<Lecture[]>('list_lectures'),
+
+  readLecture: (file: string) => invoke<ArrayBuffer>('read_lecture', { file }),
+
+  draftLectureQuestion: (quote: string, context: string) =>
+    invoke<QuestionDraft>('draft_lecture_question', { quote, context }),
+
+  addLectureCard: (mark: LectureMark, draft?: QuestionDraft) =>
+    invoke<CardWithState>('add_lecture_card', { mark, draft: draft ?? null }),
+
+  addLecturePicture: (
+    mark: LectureMark,
+    imageFile: string,
+    imageSize: [number, number],
+    masks: OcclusionMask[]
+  ) => invoke<CardWithState[]>('add_lecture_picture', { mark, imageFile, imageSize, masks }),
 
   storeImageBytes: async (file: Blob) => {
     const buf = await file.arrayBuffer();

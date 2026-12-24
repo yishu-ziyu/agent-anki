@@ -23,6 +23,33 @@ export interface CardMeta {
   io?: ImageOcclusionMeta | null;
   stampedAt?: string | null;
   volatile?: boolean;
+  lecture?: string;
+  page?: number;
+  quote?: string;
+  blank?: string;
+  region?: Region;
+}
+
+/** x, y, width, height in PDF points. */
+export type Region = [number, number, number, number];
+
+export interface Lecture {
+  file: string;
+  title: string;
+  openedAt: number;
+}
+
+export interface LectureMark {
+  lecture: string;
+  page: number;
+  quote: string;
+  blank?: string;
+  region?: Region;
+}
+
+export interface QuestionDraft {
+  question: string;
+  answer: string;
 }
 
 export interface DeckCard {

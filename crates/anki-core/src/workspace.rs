@@ -65,7 +65,7 @@ pub struct Workspace {
     pub media_dir: PathBuf,
     pub plugins_dir: PathBuf,
     db: Mutex<StateDb>,
-    write_lock: Mutex<()>,
+    pub(crate) write_lock: Mutex<()>,
     sync_lock: tokio::sync::Mutex<()>,
 }
 
@@ -521,6 +521,7 @@ Source: Agent Anki 使用节奏\n";
         prompt_prefix: &str,
         source: Option<&str>,
         masks: Vec<OcclusionMask>,
+        extra: serde_json::Map<String, serde_json::Value>,
     ) -> CoreResult<Vec<CardWithState>> {
         let _write_guard = self.write_lock.lock().unwrap();
         if masks.is_empty() {
@@ -561,6 +562,7 @@ Source: Agent Anki 使用节奏\n";
                 v: 1,
                 profile: Some("concept".into()),
                 io: Some(io_meta),
+                extra: extra.clone(),
                 ..Default::default()
             };
             inputs.push(NewCardInput {
