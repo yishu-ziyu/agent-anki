@@ -11,9 +11,10 @@ import {
   type PageText,
   type Span,
 } from '../lectureText.js';
+import { pageMaskBoxes } from '../pagePractice.js';
 import { linesToLearn } from '../recite.js';
 import type { DocPage, LectureDoc } from '../lectureDoc.js';
-import type { Region } from '../types.js';
+import type { CardWithState, Region } from '../types.js';
 import type { DrillCover } from './Drill.js';
 
 export interface PageMark {
@@ -22,6 +23,7 @@ export interface PageMark {
   blank?: string;
   nth?: number;
   region?: Region;
+  card?: CardWithState;
 }
 
 export interface Picked {
@@ -382,22 +384,22 @@ export const LecturePage = memo(function LecturePage({
       {occlusion &&
         marks
           .filter((m) => Boolean(m.region && occlusion.states[m.key]))
-          .map((m) => {
+          .flatMap((m) => {
             const st = occlusion.states[m.key];
-            const isNow = occlusion.activeKey === m.key;
-            return (
+            const covers = pageMaskBoxes(m.region!, m.card?.meta?.io);
+            return covers.map((box) => (
               <button
-                key={`qr-${m.key}`}
+                key={`qr-${m.key}-${box.id}`}
                 type="button"
-                className={`quiz-cover ${st}${isNow ? ' now' : ''}`}
-                style={place({ x: m.region![0], y: m.region![1], w: m.region![2], h: m.region![3] })}
+                className={`quiz-cover ${st}${occlusion.activeKey === m.key ? ' now' : ''}`}
+                style={place(box)}
                 aria-label={st === 'hidden' ? '盖住的图片考点，点一下揭开' : '已揭开的图片考点'}
                 onClick={(e) => {
                   e.stopPropagation();
                   occlusion.onRevealKey(m.key);
                 }}
               />
-            );
+            ));
           })}
       {live && boxesOf(live).map((b, i) => <i key={i} className="mark" style={place(b)} />)}
       {drag?.kind === 'area' && (
