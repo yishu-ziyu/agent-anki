@@ -1,3 +1,4 @@
+import { ExportLecture } from "./ExportLecture.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { ArrowLeft, Eye, EyeSlash, FileUp, Trash2, X } from '../icons.js';
@@ -936,6 +937,8 @@ export function LectureView({
             复习本讲义 · {due} 张
           </button>
         )}
+        {lecture && <ExportLecture key={lecture.file} title={lecture.title} notify={onToast}
+          cards={items.flatMap(i => i.card?.meta?.lecture === lecture.file ? [i.card] : []).reverse()} />}
         <div className="tray-list">
           {items.map((i) => (
             <TrayCard
@@ -1083,10 +1086,16 @@ function PictureCover({ image, onCover }: { image: StoredMediaRef; onCover: (rec
           setTo(at(e));
         }}
         onPointerMove={(e) => from && setTo(at(e))}
-        onPointerUp={() => {
+        onPointerCancel={() => setFrom(null)}
+        onPointerUp={(e) => {
+          if (!from) return;
           setFrom(null);
-          if (rect && rect[2] > 0.03 && rect[3] > 0.03)
-            onCover([rect[0] * image.width, rect[1] * image.height, rect[2] * image.width, rect[3] * image.height]);
+          // WebKit can deliver the final move together with pointerup.
+          const [x, y] = at(e);
+          const w = Math.abs(x - from[0]), h = Math.abs(y - from[1]);
+          if (w > 0.03 && h > 0.03)
+            onCover([Math.min(x, from[0]) * image.width, Math.min(y, from[1]) * image.height,
+              w * image.width, h * image.height]);
         }}
       >
         <img src={normalizeMediaUrl(image.fileName)} alt="从讲义上剪下来的图" draggable={false} />

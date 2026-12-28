@@ -9,6 +9,7 @@ import type {
 import { ipc } from '../ipc.js';
 import { deckLabel } from '../deckLabel.js';
 import { sessionCount, type SessionSize } from '../session.js';
+import { DuePage } from './DuePage.js';
 import { MarkdownText } from './MarkdownText.js';
 
 import type { CjkFontName } from './SettingsView.js';
@@ -70,6 +71,8 @@ export function ReviewView({
   const [retryLater, setRetryLater] = useState<CardWithState[]>([]);
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
+  const [plain, setPlain] = useState(false);
+  const [missing, setMissing] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const [history, setHistory] = useState<{ id: string; rating: ReviewRating }[]>([]);
   const [canUndo, setCanUndo] = useState(false);
@@ -491,6 +494,8 @@ export function ReviewView({
   const lectureFile = current.meta?.lecture;
   const lecturePage = current.meta?.page;
   // Imported cards carry their own deck name as the source, which the top bar already shows.
+  const hasPage = Boolean(lectureFile && lecturePage && (current.meta?.blank || (current.meta?.io && current.meta.region)));
+  const inPage = hasPage && !plain && missing !== current.id && !editing;
   const source = current.source && current.source !== current.deckName ? current.source : null;
   const stampedAt = current.meta?.stampedAt;
   const againHint = queue.length - 1 - index >= 2 ? '稍后再练' : '本组末重练';
@@ -567,8 +572,17 @@ export function ReviewView({
 
       <div className={`review-grid${tutorOpen ? ' split' : ''}`}>
         <main className="review-stage">
-          <div className="review-scroll" ref={scrollRef}>
-            <article className="study-column selectable">
+          {hasPage && !editing && <div className="due-mode">
+            <span>{missing === current.id ? '原页定位失败，已显示卡片' : '第 ' + lecturePage + ' 页 · 评分会安排下次复习'}</span>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => {
+              setMissing(undefined);
+              setPlain(inPage);
+            }}>{inPage ? '切到卡片' : '回原页'}</button>
+          </div>}
+          <div className={inPage ? 'due-layout' : 'review-scroll'} ref={scrollRef}>
+            {inPage && <DuePage key={lectureFile} card={current} revealed={revealed}
+              reveal={() => setRevealed(true)} fallback={() => setMissing(current.id)} />}
+            <article className="study-column selectable" hidden={inPage && !!current.meta?.io && !revealed}>
               {editing ? (
                 <div className="panel review-inline-edit">
                   <div className="field">
@@ -614,24 +628,24 @@ export function ReviewView({
                 </div>
               ) : (
                 <>
-                  <MarkdownText
+                  {(!inPage || !current.meta?.io) && <MarkdownText
                     text={current.question}
                     className="study-question"
                     occlusion={current.meta?.io}
                     revealed={revealed}
                     cardKey={current.id}
-                  />
+                  />}
 
                   {revealed && (
                     <div className="study-reveal">
                       <div className="study-divider" />
-                      <MarkdownText
+                      {(!inPage || !current.meta?.io) && <MarkdownText
                         text={current.answer}
                         className="study-answer"
                         occlusion={current.meta?.io}
                         revealed={true}
                         cardKey={`${current.id}:ans`}
-                      />
+                      />}
 
                       {current.hint && <div className="study-hint">{current.hint}</div>}
 

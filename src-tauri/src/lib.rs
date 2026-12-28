@@ -1,3 +1,4 @@
+mod apkg;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -976,6 +977,9 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            apkg::anki_collection,
+            apkg::save_anki_package,
+            apkg::lecture_image,
             get_overview,
             get_cards,
             search_cards,
