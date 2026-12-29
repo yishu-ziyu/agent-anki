@@ -14,3 +14,6 @@ assert.deepEqual(reviewLocation(mark,page(mark.quote+mark.quote)),[]);
 assert.deepEqual(reviewLocation({...mark,blank:'丢失'},page(mark.quote)),[]);
 assert.deepEqual(reviewLocation({region:[30,20,100,50],io:{size:[200,100],masks:[{id:'m',rect:[10,12,40,36]}]}}),[{id:'m',x:35,y:26,w:20,h:18}]);
 console.log('ok   locate cloze, avoid missing/ambiguous text, project the picture mask');
+const quote = 'A-B differs from AB';
+assert.equal(reviewLocation({quote,blank:'AB',nth:0},page(quote))[0]?.x,170);
+assert.deepEqual(reviewLocation({quote,blank:'AB',nth:1},page(quote)),[]);
