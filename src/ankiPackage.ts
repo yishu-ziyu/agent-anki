@@ -47,7 +47,12 @@ export async function makePackage(deck: string, cards: CardWithState[]) {
         media[count++] = filename;
         tags.push('<img src="' + filename + '">');
       }
-      [front,back] = tags;
+      const withImage = (text: string, tag: string) => {
+        const caption = text.replaceAll(`![图像遮挡卡](anki-media://localhost/${io.image})`, '').trim();
+        return caption ? html(caption) + '<br>' + tag : tag;
+      };
+      front = withImage(card.question, tags[0]);
+      back = withImage(card.answer, tags[1]);
     }
     notes.push({id: card.id, front, back, source: html(card.source || '')});
   }
